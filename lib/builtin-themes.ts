@@ -8,13 +8,13 @@ const quiCSS = `
   --color-ring: #3b82f6;
   --color-background: #ffffff;
   --color-foreground: #09090b;
-  --color-primary: #185aea;
+  --color-primary: #C4511A;
   --color-primary-foreground: #ffffff;
   --color-secondary: #f4f4f5;
   --color-secondary-foreground: #18181b;
   --color-muted: #f4f4f5;
   --color-muted-foreground: #66666e;
-  --color-accent: #dbeafe;
+  --color-accent: #FDE9DC;
   --color-accent-foreground: #1d4ed8;
   --color-destructive: #dc2626;
   --color-destructive-foreground: #ffffff;
@@ -33,7 +33,7 @@ const quiCSS = `
   --color-warning-foreground: #ffffff;
   --color-info: #3b82f6;
   --color-info-foreground: #ffffff;
-  --color-selection: #dbeafe;
+  --color-selection: #FDE9DC;
   --color-selection-foreground: #1d4ed8;
   --color-unread: #3b82f6;
   --color-chart-1: #3b82f6;

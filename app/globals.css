@@ -48,18 +48,18 @@
 
   --color-border: #e2e8f0;
   --color-input: #e2e8f0;
-  --color-ring: #2563eb;
+  --color-ring: #DD6624;
   --color-background: #ffffff;
   --color-foreground: #0f172a;
   /* --brand-* come from the host's DOMAIN_BRANDING palette, when it has one. */
-  --color-primary: var(--brand-primary, #185aea);
+  --color-primary: var(--brand-primary, #C4511A);
   --color-primary-foreground: var(--brand-primary-foreground, #ffffff);
   --color-secondary: #f8fafc;
   --color-secondary-foreground: #0f172a;
   --color-muted: #f1f5f9;
   --color-muted-foreground: #59687c;
-  --color-accent: var(--brand-accent, #dbeafe);
-  --color-accent-foreground: var(--brand-accent-foreground, #1e40af);
+  --color-accent: var(--brand-accent, #FDE9DC);
+  --color-accent-foreground: var(--brand-accent-foreground, #8A3410);
   --color-destructive: #dc2626;
   --color-destructive-foreground: #ffffff;
   --color-popover: #ffffff;
@@ -90,8 +90,8 @@
   --color-note-border: #fde68a;
 
   /* Selection states */
-  --color-selection: var(--brand-accent, #dbeafe);
-  --color-selection-foreground: var(--brand-accent-foreground, #1e40af);
+  --color-selection: var(--brand-accent, #FDE9DC);
+  --color-selection-foreground: var(--brand-accent-foreground, #8A3410);
 
   /* Unread indicator */
   --color-unread: var(--brand-primary, #3b82f6);
@@ -132,17 +132,17 @@
 .dark {
   --color-border: rgba(128, 128, 128, 0.3);
   --color-input: #262626;
-  --color-ring: #d4d4d4;
+  --color-ring: #F28A4F;
   --color-background: #0a0a0a;
   --color-foreground: #fafafa;
-  --color-primary: var(--brand-dark-primary, #fafafa);
-  --color-primary-foreground: var(--brand-dark-primary-foreground, #171717);
+  --color-primary: var(--brand-dark-primary, #F28A4F);
+  --color-primary-foreground: var(--brand-dark-primary-foreground, #1A0E07);
   --color-secondary: #262626;
   --color-secondary-foreground: #fafafa;
   --color-muted: #262626;
   --color-muted-foreground: #adadad;
-  --color-accent: var(--brand-dark-accent, #1e3a8a);
-  --color-accent-foreground: var(--brand-dark-accent-foreground, #dbeafe);
+  --color-accent: var(--brand-dark-accent, #5A2410);
+  --color-accent-foreground: var(--brand-dark-accent-foreground, #FDE9DC);
   --color-destructive: #ef4444;
   --color-destructive-foreground: #0a0a0a;
   --color-popover: #1c1c1c;
@@ -357,13 +357,13 @@ optgroup {
   --color-popover-foreground: #0f172a;
   --color-secondary: #f8fafc;
   --color-secondary-foreground: #0f172a;
-  --color-accent: var(--brand-accent, #dbeafe);
-  --color-accent-foreground: var(--brand-accent-foreground, #1e40af);
+  --color-accent: var(--brand-accent, #FDE9DC);
+  --color-accent-foreground: var(--brand-accent-foreground, #8A3410);
   --color-input: #e2e8f0;
 }
 
 .email-content-light .email-content-text a {
-  color: #2563eb;
+  color: #DD6624;
 }
 
 .email-content-text {
@@ -378,7 +378,7 @@ optgroup {
 }
 
 .email-content-text a {
-  color: #2563eb;
+  color: #DD6624;
   text-decoration: underline;
 }
 
@@ -1142,26 +1142,26 @@ html[data-window-controls-left] [data-window-rail] {
     color-scheme: light;
     --color-border: #e2e8f0;
     --color-input: #e2e8f0;
-    --color-ring: #2563eb;
+    --color-ring: #DD6624;
     --color-background: #ffffff;
     --color-foreground: #0f172a;
-    --color-primary: var(--brand-primary, #185aea);
+    --color-primary: var(--brand-primary, #C4511A);
     --color-primary-foreground: var(--brand-primary-foreground, #ffffff);
     --color-secondary: #f8fafc;
     --color-secondary-foreground: #0f172a;
     --color-muted: #f1f5f9;
     --color-muted-foreground: #59687c;
-    --color-accent: var(--brand-accent, #dbeafe);
-    --color-accent-foreground: var(--brand-accent-foreground, #1e40af);
+    --color-accent: var(--brand-accent, #FDE9DC);
+    --color-accent-foreground: var(--brand-accent-foreground, #8A3410);
     --color-destructive: #dc2626;
     --color-destructive-foreground: #ffffff;
     --color-popover: #ffffff;
     --color-popover-foreground: #0f172a;
     --color-card: #ffffff;
     --color-card-foreground: #0f172a;
-    --color-selection: var(--brand-accent, #dbeafe);
-    --color-selection-foreground: var(--brand-accent-foreground, #1e40af);
-    --text-issue-grammar: #2563eb;
+    --color-selection: var(--brand-accent, #FDE9DC);
+    --color-selection-foreground: var(--brand-accent-foreground, #8A3410);
+    --text-issue-grammar: #DD6624;
     --text-issue-style: #b45309;
     --text-issue-other: #6b7280;
     background-color: var(--color-background);
@@ -1322,7 +1322,7 @@ html[data-window-controls-left] [data-window-rail] {
  */
 :root {
   --text-issue-spelling: var(--color-destructive);
-  --text-issue-grammar: #2563eb;
+  --text-issue-grammar: #DD6624;
   --text-issue-style: #b45309;
   --text-issue-other: #6b7280;
 }

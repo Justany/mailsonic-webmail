@@ -7,18 +7,12 @@
 // open, and open its own page in the admin area, so the person who is the
 // admin gets there in one click and everyone else is told to ask them.
 
-import type { InstalledPlugin, Permission } from '../../plugin-types';
+import type { InstalledPlugin } from '../../plugin-types';
+import type { ApiMethods } from '../api-method';
 import { adminPath } from '../../admin/admin-nav';
 import { apiFetch, withBasePath } from '../../browser-navigation';
-import { withinRate } from '../host-api-input';
-import { NOT_MINE } from './not-mine';
+import { assertWithinRate } from '../host-api-input';
 import { ADMIN_PAGE_OPENS_PER_MINUTE, ADMIN_SESSION_CHECKS_PER_MINUTE, type AreaHostFeaturesK } from './k.types';
-
-/** Method → permission, joined into PERM_PER_METHOD. */
-export const PERMS: Readonly<Record<string, Permission | null>> = {
-  'admin.hasSession': 'admin:config',
-  'admin.openConfigPage': 'admin:config',
-};
 
 /** The section of the plugin's admin page that holds its settings. */
 const SETTINGS_SECTION = 'settings';
@@ -33,9 +27,7 @@ export function adminConfigPage(plugin: InstalledPlugin): string {
  * since when. No when the server can't say.
  */
 async function hasSession(plugin: InstalledPlugin): Promise<boolean> {
-  if (!withinRate('admin-session', plugin.id, ADMIN_SESSION_CHECKS_PER_MINUTE)) {
-    throw new Error(`admin.hasSession: at most ${ADMIN_SESSION_CHECKS_PER_MINUTE} a minute`);
-  }
+  assertWithinRate('admin.hasSession', 'admin-session', plugin.id, ADMIN_SESSION_CHECKS_PER_MINUTE, 'a minute');
   try {
     const res = await apiFetch('/api/admin/session');
     if (!res.ok) return false;
@@ -54,21 +46,16 @@ async function hasSession(plugin: InstalledPlugin): Promise<boolean> {
  * for its sign-in, as it does for the same link typed by hand.
  */
 function openConfigPage(plugin: InstalledPlugin): boolean {
-  if (!withinRate('admin-page', plugin.id, ADMIN_PAGE_OPENS_PER_MINUTE)) {
-    throw new Error(`admin.openConfigPage: at most ${ADMIN_PAGE_OPENS_PER_MINUTE} a minute`);
-  }
+  assertWithinRate('admin.openConfigPage', 'admin-page', plugin.id, ADMIN_PAGE_OPENS_PER_MINUTE, 'a minute');
   window.open(adminConfigPage(plugin), '_blank', 'noopener,noreferrer');
   return true;
 }
 
-/** Runs a method of this area; NOT_MINE for any other. */
-export async function dispatch(plugin: InstalledPlugin, method: string, _args: unknown[]): Promise<unknown> {
-  switch (method) {
-    case 'admin.hasSession': return hasSession(plugin);
-    case 'admin.openConfigPage': return openConfigPage(plugin);
-    default: return NOT_MINE;
-  }
-}
+/** This area's methods, joined into the host's method list. */
+export const METHODS: ApiMethods = {
+  'admin.hasSession': { permission: 'admin:config', run: (plugin) => hasSession(plugin) },
+  'admin.openConfigPage': { permission: 'admin:config', run: (plugin) => openConfigPage(plugin) },
+};
 
 /** This area's flags in api.host.features, right now. */
 export function features(): AreaHostFeaturesK {

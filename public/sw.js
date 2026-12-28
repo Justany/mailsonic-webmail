@@ -65,7 +65,7 @@ self.addEventListener("install", (event) => {
 });
 
 self.addEventListener("activate", (event) => {
-  event.waitUntil(Promise.all([self.clients.claim(), deleteStaleShellCaches(), sweepHandoffsOnActivate(), queueAppLockStep(assumeAppLockOnAtTakeover)]));
+  event.waitUntil(Promise.all([self.clients.claim(), deleteStaleShellCaches(), deleteStaleKeptCode(), sweepHandoffsOnActivate(), queueAppLockStep(assumeAppLockOnAtTakeover)]));
 });
 
 // ---- Offline mode (#523): the app shell ----
@@ -130,9 +130,9 @@ function appPagePath(url) {
 function staticPath(url) {
   if (url.origin !== self.location.origin) return false;
   if (url.pathname.startsWith(BASE_PATH + "/_next/static/")) return true;
-  // The local store's engine: named by build (?v=) and by version, so it can be
-  // kept like a hashed file, and an offline start needs it.
-  return url.pathname === BASE_PATH + "/store-worker.js" || url.pathname.startsWith(BASE_PATH + "/sqlite3mc/");
+  // The local store's engine and pdf.js' data: named by build (?v=) or by version, so they
+  // can be kept like a hashed file. An offline start needs the first, a PDF the second.
+  return url.pathname === BASE_PATH + "/store-worker.js" || url.pathname.startsWith(BASE_PATH + "/sqlite3mc/") || url.pathname.startsWith(BASE_PATH + "/pdfjs/");
 }
 
 /**
@@ -150,6 +150,154 @@ function staticKey(url) {
     }
   }).join("/");
   return url.origin + path + url.search;
+}
+
+// ---- Kept code: chunks a page asks to keep, offline mode or not ----
+//
+// App lock seals with code that loads on demand (lib/app-lock/sealing-code.ts).
+// A page that starts offline, or on a network that hangs, would lock without
+// it and fall back to older encryption. So once a page has loaded that code
+// it names the chunks the import loaded, with its build, and they're kept in
+// that build's own cache and answered from it first: they are content-hashed
+// and never change. A build's cache goes once neither this worker nor an open
+// tab runs that build.
+//
+// Only the app's own pages can post here (a worker hears only same-origin
+// clients; plugin frames run on an opaque origin), and all they can do is
+// name files: the worker fetches each itself, from this origin's
+// /_next/static/, and keeps only a JavaScript answer that came straight from
+// there.
+
+const KEPT_CODE_PREFIX = "bulwark-kept-code-";
+// Per message. The page names the sealing code's chunks first; the rest is margin.
+const KEPT_CODE_MAX = 64;
+// Kept key -> the cache it is in. null until read from the caches.
+let keptCode = null;
+let keptCodeRead = null;
+
+function validBuild(buildId) {
+  return typeof buildId === "string" && /^[\w.-]{1,80}$/.test(buildId) ? buildId : null;
+}
+
+function readKeptCode() {
+  if (keptCode) return Promise.resolve(keptCode);
+  if (!keptCodeRead) {
+    keptCodeRead = (async () => {
+      const found = new Map();
+      try {
+        for (const name of await caches.keys()) {
+          if (!name.startsWith(KEPT_CODE_PREFIX)) continue;
+          for (const request of await (await caches.open(name)).keys()) found.set(request.url, name);
+        }
+      } catch (_) {
+        // No Cache API: nothing kept.
+      }
+      keptCode = found;
+      return found;
+    })();
+  }
+  return keptCodeRead;
+}
+
+function isJavaScript(response) {
+  return /\b(?:java|ecma)script\b/i.test(response.headers.get("content-type") || "");
+}
+
+async function keepCode(urls, buildId, clientId) {
+  const build = validBuild(buildId) || BUILD_ID;
+  if (clientId) await recordClientBuild(clientId, build);
+  const kept = await readKeptCode();
+  const name = KEPT_CODE_PREFIX + build;
+  const cache = await caches.open(name);
+  const wanted = [];
+  for (const raw of urls) {
+    let url;
+    try {
+      url = new URL(String(raw), self.location.origin);
+    } catch (_) {
+      continue;
+    }
+    if (!staticPath(url) || !url.pathname.endsWith(".js")) continue;
+    wanted.push(staticKey(url));
+    if (wanted.length === KEPT_CODE_MAX) break;
+  }
+  for (const key of wanted) {
+    if (kept.get(key) === name) continue;
+    try {
+      // Kept already, by another worker of this origin (the one before a deploy, say).
+      if (await cache.match(key)) {
+        kept.set(key, name);
+        continue;
+      }
+      const response = await fetch(key);
+      if (response.ok && response.type === "basic" && !response.redirected && isJavaScript(response)) {
+        await cache.put(key, response);
+        kept.set(key, name);
+      }
+    } catch (_) {
+      // Asked again the next time the page loads the code.
+    }
+  }
+  await deleteStaleKeptCode();
+}
+
+/** Drops the kept code of builds neither this worker nor an open tab runs. */
+async function deleteStaleKeptCode() {
+  if (typeof caches === "undefined" || typeof caches.keys !== "function") return;
+  try {
+    const open = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    const openIds = new Set(open.map((c) => c.id));
+    const map = await readClientBuilds();
+    const inUse = new Set([BUILD_ID]);
+    for (const [id, build] of Object.entries(map)) if (openIds.has(id)) inUse.add(build);
+    const kept = await readKeptCode();
+    for (const name of await caches.keys()) {
+      if (!name.startsWith(KEPT_CODE_PREFIX) || inUse.has(name.slice(KEPT_CODE_PREFIX.length))) continue;
+      await caches.delete(name);
+      for (const [key, where] of kept) if (where === name) kept.delete(key);
+    }
+  } catch (_) {
+    // Tried again at the next activation or keep.
+  }
+}
+
+function keptCodeKey(request) {
+  if (!keptCode || keptCode.size === 0 || request.method !== "GET") return null;
+  const url = new URL(request.url);
+  if (!staticPath(url)) return null;
+  const key = staticKey(url);
+  return keptCode.has(key) ? key : null;
+}
+
+/** A chunk request while the kept keys are still being read (the worker just started). */
+function mayBeKeptCode(request) {
+  if (keptCode || request.method !== "GET") return false;
+  const url = new URL(request.url);
+  return staticPath(url) && url.pathname.endsWith(".js");
+}
+
+async function respondWithKeptCode(request, key) {
+  try {
+    const name = keptCode && keptCode.get(key);
+    const hit = name && (await caches.has(name)) ? await (await caches.open(name)).match(key) : null;
+    if (hit) return hit;
+  } catch (_) {
+    // The cache went: the network.
+  }
+  return fetch(request);
+}
+
+/** Waits for the kept keys, then answers as the fetch handler would have. */
+async function respondOnceKeptCodeRead(request) {
+  await readKeptCode();
+  const key = keptCodeKey(request);
+  if (key) return respondWithKeptCode(request, key);
+  const route = (await readOfflineShell()) ? offlineRoute(request) : null;
+  return route ? route(request) : fetch(request);
+}
+
+if (typeof caches !== "undefined" && caches && typeof caches.open === "function") {
+  readKeptCode();
 }
 
 /** Where a page of the app is kept: its address without the query. */
@@ -189,8 +337,11 @@ async function cachedDocument(url) {
  * belong in the new build's cache, not in its own.
  */
 function shellCacheFor(response) {
-  const build = response.headers.get("x-bulwark-build") || "";
-  return /^[\w.-]{1,80}$/.test(build) ? SHELL_CACHE_PREFIX + build : SHELL_CACHE;
+  return shellCacheOf(response.headers.get("x-bulwark-build"));
+}
+
+function shellCacheOf(build) {
+  return typeof build === "string" && /^[\w.-]{1,80}$/.test(build) ? SHELL_CACHE_PREFIX + build : SHELL_CACHE;
 }
 
 async function respondWithDocument(request) {
@@ -215,7 +366,9 @@ async function respondWithStatic(request) {
   const hit = await caches.match(key);
   if (hit) return hit;
   const response = await fetch(request);
-  if (response.ok && response.type === "basic") {
+  // Not a redirect, and not a page in place of a file (a proxy's error page with a 200).
+  const type = response.headers.get("content-type") || "";
+  if (response.ok && response.type === "basic" && !response.redirected && !type.includes("text/html")) {
     const copy = response.clone();
     caches.open(shellCacheFor(response)).then((cache) => cache.put(key, copy)).catch(() => {});
   }
@@ -257,8 +410,7 @@ function offlineRoute(request) {
  */
 async function precacheShell(urls, buildId) {
   if (!Array.isArray(urls) || urls.length === 0) return;
-  const name = typeof buildId === "string" && /^[\w.-]{1,80}$/.test(buildId) ? SHELL_CACHE_PREFIX + buildId : SHELL_CACHE;
-  const cache = await caches.open(name);
+  const cache = await caches.open(shellCacheOf(buildId));
   const wanted = urls.filter((u) => typeof u === "string");
   for (let i = 0; i < wanted.length; i += 8) {
     await Promise.all(wanted.slice(i, i + 8).map(async (u) => {
@@ -547,6 +699,15 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(receiveShare(event.request));
     return;
   }
+  const kept = keptCodeKey(event.request);
+  if (kept) {
+    event.respondWith(respondWithKeptCode(event.request, kept));
+    return;
+  }
+  if (mayBeKeptCode(event.request)) {
+    event.respondWith(respondOnceKeptCodeRead(event.request));
+    return;
+  }
   // Offline mode off (known): the network, untouched, as without a worker.
   if (offlineShellOn === false) return;
   const route = offlineRoute(event.request);
@@ -593,6 +754,10 @@ self.addEventListener("message", (event) => {
   if (data.type === "app-lock") {
     const clientId = event.source && event.source.id;
     event.waitUntil(queueAppLockStep(() => writeAppLockState(data.state, clientId, data.at)));
+    return;
+  }
+  if (data.type === "keep-code") {
+    event.waitUntil(keepCode(Array.isArray(data.urls) ? data.urls : [], data.buildId, event.source && event.source.id).catch(() => {}));
     return;
   }
   if (data.type === "offline-shell") {
@@ -654,13 +819,8 @@ self.addEventListener("message", (event) => {
   }
 
   if (data.type === "focus-existing-mailto-client") {
-    event.waitUntil(focusExistingWindowClient(event.source && event.source.id, true));
-    return;
+    event.waitUntil(focusExistingWindowClient(event.source && event.source.id));
   }
-
-  if (data.type !== "focus-existing-client") return;
-
-  event.waitUntil(focusExistingWindowClient(event.source && event.source.id));
 });
 
 async function handlePush(event) {
@@ -1126,15 +1286,18 @@ function queueAppLockStep(step) {
 /**
  * Whether a page's word may replace what's stored. Pages stamp each word with the time
  * they sent it (`at`), and one sent before what's stored came too late. A lock always
- * applies: it only makes things more locked. A word without a stamp (from an older
- * page) can't be placed after a stamped one.
+ * applies: it only makes things more locked. So does any word that the lock is on over an
+ * "off", whose stamp may come from a clock that has been set back since. A word without a
+ * stamp (from an older page) can't be placed after a stamped one otherwise. Of two words
+ * from the same millisecond an "off" doesn't count after an "unlocked".
  */
 function appLockWordApplies(state, at, before) {
   if (state === "locked" || !before) return true;
+  if (state !== "off" && before.state === "off") return true;
   const beforeAt = typeof before.at === "number" ? before.at : null;
   if (beforeAt === null) return true;
   if (at === null || at < beforeAt) return false;
-  return at > beforeAt || before.state !== "locked";
+  return at > beforeAt || state === before.state;
 }
 
 /**
@@ -1148,7 +1311,10 @@ async function writeAppLockState(state, clientId, sentAt) {
   if (!appLockWordApplies(state, at, before)) return;
   const record = { state };
   const beforeAt = before && typeof before.at === "number" ? before.at : null;
-  if (at !== null || beforeAt !== null) record.at = Math.max(at === null ? -Infinity : at, beforeAt === null ? -Infinity : beforeAt);
+  // Over an "off" with a later stamp an "unlocked" keeps its own, or the "off" that turns
+  // the lock off again would count as too old.
+  if (state === "unlocked" && at !== null && before && before.state === "off") record.at = at;
+  else if (at !== null || beforeAt !== null) record.at = Math.max(at === null ? -Infinity : at, beforeAt === null ? -Infinity : beforeAt);
   if (state === "unlocked") {
     const said = before && before.state === "unlocked" && Array.isArray(before.clients) ? before.clients : [];
     const open = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
@@ -1519,13 +1685,15 @@ async function handleNotificationClick(event) {
   }
 }
 
+/** Sorts windows with the one in front first. */
+const frontRank = (client) => (client.focused ? 0 : client.visibilityState === "visible" ? 1 : 2);
+
 /**
  * The windows a click may take over, the one in front first. Not a frame inside
  * a page, and not a pop-out or a protocol page: navigating one of those would
  * lose what it shows and leave the message in a window without the app around it.
  */
 function windowsForClick(allClients) {
-  const score = (client) => (client.focused ? 0 : client.visibilityState === "visible" ? 1 : 2);
   return allClients
     .filter((client) => {
       if (client.frameType && client.frameType !== "top-level") return false;
@@ -1535,11 +1703,11 @@ function windowsForClick(allClients) {
         return true;
       }
     })
-    .sort((a, b) => score(a) - score(b));
+    .sort((a, b) => frontRank(a) - frontRank(b));
 }
 
-async function focusExistingWindowClient(sourceClientId, requireMailtoReady) {
-  const entry = await findReusableWindowClientEntry(sourceClientId, requireMailtoReady);
+async function focusExistingWindowClient(sourceClientId) {
+  const entry = await findReusableWindowClientEntry(sourceClientId);
   const client = entry && entry.client;
   if (client && "focus" in client) {
     return client.focus();
@@ -1547,7 +1715,7 @@ async function focusExistingWindowClient(sourceClientId, requireMailtoReady) {
 }
 
 async function handleMailtoFocusNotificationClick() {
-  const entry = await findReusableWindowClientEntry(null, true);
+  const entry = await findReusableWindowClientEntry(null);
   const client = entry && entry.client;
   if (client && "focus" in client) {
     try {
@@ -1565,7 +1733,7 @@ async function handleMailtoFocusNotificationClick() {
 async function handleOpenMailtoInClient(event) {
   const data = event.data || {};
   const responsePort = event.ports && event.ports[0];
-  const entry = await findReusableWindowClientEntry(event.source && event.source.id, true);
+  const entry = await findReusableWindowClientEntry(event.source && event.source.id);
   const client = entry && entry.client;
   const state = entry && entry.state;
 
@@ -1608,7 +1776,7 @@ async function showMailtoFocusNotification(state) {
   }
 }
 
-async function findReusableWindowClientEntry(sourceClientId, requireMailtoReady) {
+async function findReusableWindowClientEntry(sourceClientId) {
   const scopedPath = BASE_PATH ? `${BASE_PATH}/` : "/";
   const allClients = await self.clients.matchAll({
     type: "window",
@@ -1619,7 +1787,7 @@ async function findReusableWindowClientEntry(sourceClientId, requireMailtoReady)
   for (const client of allClients) {
     if (client.id === sourceClientId) continue;
     const state = MAILTO_CLIENTS.get(client.id);
-    if (requireMailtoReady && !state) continue;
+    if (!state) continue;
 
     try {
       const url = new URL(client.url);
@@ -1645,8 +1813,8 @@ async function findReusableWindowClientEntry(sourceClientId, requireMailtoReady)
  *
  * Deliberately duplicated from lib/deep-links.ts: this file is served raw, not
  * bundled, so it cannot import from the app. The locale segment is matched by
- * shape (two lowercase letters) because the worker has no locale list - and no
- * app route is a bare two-letter segment.
+ * shape (two lowercase letters, a region after them as in zh-TW) because the
+ * worker has no locale list - and no app route is a bare two-letter segment.
  */
 function isMailSectionPath(path) {
   if (!path) return true;
@@ -1655,13 +1823,11 @@ function isMailSectionPath(path) {
     rest = rest.slice(BASE_PATH.length);
   }
   const segments = rest.split("/").filter(Boolean);
-  if (segments.length > 0 && /^[a-z]{2}$/.test(segments[0])) segments.shift();
+  if (segments.length > 0 && /^[a-z]{2}(-[A-Za-z]{2,4})?$/.test(segments[0])) segments.shift();
   return segments.length === 0 || segments[0] === "mail";
 }
 
 function getReusableClientScore(state) {
-  if (!state) return 4;
-
   const isMailSection = isMailSectionPath(state.path);
   if (state.standalone && isMailSection) return 0;
   if (isMailSection) return 1;
@@ -1738,14 +1904,6 @@ const ACTION_ROUTE_DEADLINE_MS = 4_500;
 
 const OUTBOX_SYNC_TAG = "bulwark-outbox";
 
-function notificationActionPrefsKey() {
-  return `${self.location.origin}${BASE_PATH}/__push-state/actions`;
-}
-
-function pendingReplyKey() {
-  return `${self.location.origin}${BASE_PATH}/__push-state/pending-reply`;
-}
-
 function clientLoginsKey() {
   return `${self.location.origin}${BASE_PATH}/__push-state/client-logins`;
 }
@@ -1789,7 +1947,7 @@ async function readNotificationActionPrefs() {
   let stored = null;
   try {
     const cache = await caches.open(PUSH_STATE_CACHE);
-    const res = await cache.match(notificationActionPrefsKey());
+    const res = await cache.match(`${self.location.origin}${BASE_PATH}/__push-state/actions`);
     stored = res ? await res.json() : null;
   } catch (_) {
     stored = null;
@@ -1894,10 +2052,9 @@ function askClient(client, message, takeMs) {
 
 /** The first open tab that takes the action, the one in front first. */
 async function askOpenClients(message, allClients) {
-  const score = (client) => (client.focused ? 0 : client.visibilityState === "visible" ? 1 : 2);
   const ordered = allClients
     .filter((client) => !client.frameType || client.frameType === "top-level")
-    .sort((a, b) => score(a) - score(b));
+    .sort((a, b) => frontRank(a) - frontRank(b));
   const held = await readClientLogins();
   const holdsLogin = (client) => Array.isArray(held[client.id]) && held[client.id].includes(message.login);
   const giveUpAt = Date.now() + CLIENTS_TAKE_TOTAL_MS;
@@ -1924,7 +2081,7 @@ async function keepPendingReply(emailId, text, login) {
   try {
     const cache = await caches.open(PUSH_STATE_CACHE);
     await cache.put(
-      pendingReplyKey(),
+      `${self.location.origin}${BASE_PATH}/__push-state/pending-reply`,
       new Response(JSON.stringify({ emailId, text, login: typeof login === "string" ? login : undefined, at: Date.now() }), {
         headers: { "Content-Type": "application/json" },
       }),

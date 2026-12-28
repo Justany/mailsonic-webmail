@@ -1,3 +1,5 @@
+import { metadataValueBytes } from '@/lib/jmap/bulwark-metadata';
+
 /**
  * Which team notes a user has seen, per conversation: the dot on a list row
  * means "a note arrived since you last opened this conversation". Per user,
@@ -5,7 +7,7 @@
  *
  * Kept in the user's own Inbox private metadata (`org.bulwarkmail.team.seen`,
  * lib/jmap/bulwark-metadata.ts) where the server has it, so it follows the
- * user across devices; in local storage otherwise (Stalwart 0.16). The own
+ * user across devices; in local storage otherwise. The own
  * Inbox's private budget is 16 KB and settings sync plans up to 12 KB of it,
  * so this entry stays under 3 KB: the oldest conversations go first.
  *
@@ -74,22 +76,18 @@ export function encodeSeen(map: SeenMap, maxBytes = MAX_SEEN_BYTES): { v: 1; a: 
   let count = rows.length;
   let value = build(count);
   // Shrink by halves, then step back up: a few rounds, not one per thread.
-  if (bytes(value) > maxBytes) {
+  if (metadataValueBytes(value) > maxBytes) {
     let low = 0;
     let high = count;
     while (low < high) {
       const mid = Math.ceil((low + high) / 2);
-      if (bytes(build(mid)) <= maxBytes) low = mid;
+      if (metadataValueBytes(build(mid)) <= maxBytes) low = mid;
       else high = mid - 1;
     }
     count = low;
     value = build(count);
   }
   return value;
-}
-
-function bytes(value: unknown): number {
-  return new TextEncoder().encode(JSON.stringify(value)).length;
 }
 
 /** Whether a note at `at` by someone else is new to the user in this thread. */

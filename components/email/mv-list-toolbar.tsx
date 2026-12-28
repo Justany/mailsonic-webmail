@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   Archive,
   CheckSquare,
@@ -16,36 +16,46 @@ import {
   Tag,
   Trash2,
   RefreshCw,
-  Fish,
-  Plus,
+  Plus, CheckCheck, TrashX, FishHook,
 } from "@/components/icons";
 import { spamApplicableIn } from "@/lib/spam-applicable";
 import { usePhishingReport } from "@/hooks/use-phishing-report";
 import { useTranslations } from "next-intl";
 import { useAuthStore } from "@/stores/auth-store";
 import { useShallow } from "zustand/react/shallow";
-import { useEmailStore, ArchiveMailboxNotFoundError, resolveSelectedEmails, bulkDeleteIsPermanent, shouldConfirmBulkDelete, removalFolder, canRemoveFromFolder, restoreBatchesForSelection , type CrossAccountMoveReceipt } from "@/stores/email-store";
+import { useEmailStore } from "@/stores/email-store";
+import { ArchiveMailboxNotFoundError } from "@/stores/email/archive";
+import { resolveSelectedEmails } from "@/stores/email/source-batches";
+import { deleteMessages } from "@/lib/delete-messages";
+import { useSettingsStore } from "@/stores/settings-store";
+import { batchToastTitle, selectionRowCount } from "@/lib/selection-toast";
+import { getMailboxPath } from "@/lib/mailbox-tree";
+import { removalFolder, canRemoveFromFolder } from "@/stores/email/moves";
+import { restoreBatchesFor, restoreBatchesForSelection } from "@/stores/email/restore-points";
+import { ruleSelection } from "@/stores/email/row-where";
+import { type CrossAccountMoveReceipt } from "@/stores/email/types";
 import { useRemoveFromFolder } from "@/hooks/use-remove-from-folder";
 import { confirmMailRemoval } from "@/lib/mail-removal-confirm";
 import { markSelectionReadWithUndo, runBatchEmailAction, setSelectionTagWithUndo, toastWithUndo, undoLabels, undoMoveAction } from "@/lib/email-action-toast";
 import { toast } from "@/stores/toast-store";
-import { useConfirmDialog } from "@/hooks/use-confirm-dialog";
+import { confirmAt, selectionPlace, useMailAskHere } from "@/components/email/mail-ask";
 import { useContextMenu } from "@/hooks/use-context-menu";
 import { ContextMenu, ContextMenuItem, ContextMenuSeparator, ContextMenuHeader } from "@/components/ui/context-menu";
 import { MailGroupByDateItem } from "@/components/email/mail-list-menus";
 import { useArchiveActionEnabled } from "@/lib/archive-gate";
-import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { TagPicker } from "@/components/email/tag-picker";
 import { resolveMoveOwnerAccountId } from "@/lib/move-targets";
 import { MoveFolderList, moveMenuIsEmpty, useMoveMenu } from "@/components/email/move-target-list";
 import { useChooseMoveFolder } from "@/components/email/move-to-dialog";
+import { pointAnchorRect } from "@/components/ui/anchored-popover";
 import { getEmailTagIds } from "@/lib/thread-utils";
-import { cn } from "@/lib/utils";
-import { PluginActions } from "@/components/plugins/plugin-actions";
+import { cn } from "@/lib/cn";
+import { PluginActions, PluginMenuSection } from "@/components/plugins/plugin-actions";
 import { useUnreadFirstSection } from "@/hooks/use-unread-first-section";
 import { useTimeoutWhileMounted } from "@/hooks/use-timeout-while-mounted";
 import { commonTagScope } from "@/hooks/use-account-tags";
 import { useMoveFolders, useMoveUnavailableHint } from "@/hooks/use-move-folders";
+import { useEmailStoreApi } from "@/hooks/use-email-store-api";
 
 interface MvListToolbarProps {
   /** Loaded conversation count, for the right-hand range readout. */
@@ -115,6 +125,7 @@ export function MvListToolbar({
   onCreateFolder,
   disabled = false,
 }: MvListToolbarProps) {
+  const emailStore = useEmailStoreApi();
   const t = useTranslations("email_list");
   const tBatch = useTranslations("email_list.batch_actions");
   const archiveActionEnabled = useArchiveActionEnabled();
@@ -125,22 +136,26 @@ export function MvListToolbar({
   const tCommon = useTranslations("common");
   const tViewer = useTranslations("email_viewer");
   const tNotifications = useTranslations("notifications");
+  const tRoot = useTranslations();
+  const disableThreading = useSettingsStore((state) => state.disableThreading);
   const tSpam = useTranslations("email_viewer.spam");
   const undo = undoLabels(tNotifications);
-  const tRemove = useTranslations("email_list.confirm_remove");
-  const tP3 = useTranslations("mail_p3_actions");
-  const tActions = useTranslations("reader_actions");
+  const tRemove = useTranslations("remove_questions");
 
-  const client = useAuthStore((s) => s.client);
+  const { client, activeAccountId } = useAuthStore(useShallow((s) => ({
+    client: s.client,
+    activeAccountId: s.activeAccountId,
+  })));
   const {
     emails,
     mailboxes,
+    accountMailboxes,
+    viewingAccountId,
     selectedMailbox,
     selectedEmailKeys,
     selectAllEmails,
     clearSelection,
     batchArchive,
-    batchDelete,
     batchMarkAsSpam,
     batchUndoSpam,
     batchMoveToMailbox,
@@ -150,6 +165,8 @@ export function MvListToolbar({
   } = useEmailStore(useShallow((state) => ({
     emails: state.emails,
     mailboxes: state.mailboxes,
+    accountMailboxes: state.accountMailboxes,
+    viewingAccountId: state.viewingAccountId,
     selectedMailbox: state.selectedMailbox,
     selectedEmailKeys: state.selectedEmailKeys,
     // Read at render by resolveSelectedEmails (Move menu owner account).
@@ -157,7 +174,6 @@ export function MvListToolbar({
     selectAllEmails: state.selectAllEmails,
     clearSelection: state.clearSelection,
     batchArchive: state.batchArchive,
-    batchDelete: state.batchDelete,
     batchMarkAsSpam: state.batchMarkAsSpam,
     batchUndoSpam: state.batchUndoSpam,
     batchMoveToMailbox: state.batchMoveToMailbox,
@@ -165,6 +181,12 @@ export function MvListToolbar({
     unifiedRole: state.unifiedRole,
     queryTotal: state.totalEmails,
   })));
+  const viewMailboxes = useMemo(
+    () => (viewingAccountId
+      ? (accountMailboxes[viewingAccountId] ?? (viewingAccountId === activeAccountId ? mailboxes : []))
+      : mailboxes),
+    [viewingAccountId, accountMailboxes, mailboxes, activeAccountId],
+  );
 
   const [isProcessing, setIsProcessing] = useState(false);
   const later = useTimeoutWhileMounted();
@@ -179,19 +201,17 @@ export function MvListToolbar({
   const tagMenu = useContextMenu<null>();
   const tagOpen = tagMenu.contextMenu.isOpen;
   const closeTag = tagMenu.closeContextMenu;
-  /** A trigger's press while its menu is open closes it, instead of reading as a click outside. */
   const toggleFrom = (menu: typeof overflowMenu) => ({
-    onMouseDown: (e: React.MouseEvent) => { if (menu.contextMenu.isOpen) e.stopPropagation(); },
-    onClick: (e: React.MouseEvent<HTMLElement>) => {
-      if (menu.contextMenu.isOpen) menu.closeContextMenu();
-      else menu.openContextMenuFrom(e.currentTarget, null, "start");
-    },
+    onClick: (e: React.MouseEvent<HTMLElement>) => menu.openContextMenuFrom(e.currentTarget, null, "start"),
   });
 
-  const { dialogProps: confirmDialogProps, confirm: confirmDialog } = useConfirmDialog();
+  const { ask, around } = useMailAskHere();
+  const selectionAt = selectionPlace(selectedEmailKeys);
 
   const selectionCount = selectedEmailKeys.size;
   const hasSelection = selectionCount > 0;
+  // The selection's plugin buttons; those that don't fit the bar are in its ⋮.
+  const barRef = useRef<HTMLDivElement>(null);
   const allSelected = hasSelection && selectionCount === emails.length;
   // Optimistic updates and demo fixtures can briefly leave the server total
   // behind the rows already loaded. Never render an impossible "23 of 22".
@@ -202,7 +222,7 @@ export function MvListToolbar({
   // The "Unread first" inbox gives each section its own readout instead.
   const sectioned = !!useUnreadFirstSection();
 
-  const currentRole = mailboxes.find((mb) => mb.id === selectedMailbox)?.role
+  const currentRole = viewMailboxes.find((mb) => mb.id === selectedMailbox)?.role
     ?? (isUnifiedView ? (unifiedRole ?? undefined) : undefined);
   const isInJunk = currentRole === "junk";
   const isInTrash = currentRole === "trash";
@@ -218,13 +238,13 @@ export function MvListToolbar({
   // an unhandled rejection with nothing on screen.
   const run = async (
     action: () => Promise<boolean | void>,
-    messages?: Parameters<typeof runBatchEmailAction>[1],
+    messages?: Parameters<typeof runBatchEmailAction>[3],
   ) => {
     if (!client || isProcessing) return;
     setIsProcessing(true);
     try {
       if (messages) {
-        await runBatchEmailAction(action, messages);
+        await runBatchEmailAction(emailStore.getState, emailStore.setState, action, messages);
       } else {
         try {
           await action();
@@ -240,7 +260,7 @@ export function MvListToolbar({
 
   // With a toast that offers Undo (and Ctrl+Z), as in the default toolbar.
   const markSelectionRead = (activeClient: NonNullable<typeof client>, read: boolean) =>
-    markSelectionReadWithUndo(activeClient, read, {
+    markSelectionReadWithUndo(emailStore.getState, emailStore.setState, activeClient, read, {
       success: tNotifications(read ? "emails_marked_read" : "emails_marked_unread", { count: selectionCount }),
       error: tNotifications("error_updating"),
       labels: undo,
@@ -256,34 +276,41 @@ export function MvListToolbar({
     if (emails.length > 0) selectAllEmails();
   };
 
-  const handleDelete = () =>
-    run(async () => {
-      if (!client) return;
-      const target = { role: currentRole };
-      const permanent = bulkDeleteIsPermanent(target);
-      if (shouldConfirmBulkDelete(target)) {
-        const confirmed = await confirmDialog({
-          // One wording for a delete for good (mail-p3-5).
-          title: permanent ? tP3("delete_forever_batch_title", { count: selectionCount }) : tBatch("delete_confirm_title"),
-          message: permanent
-            ? tP3("delete_forever_batch_message", { count: selectionCount })
-            : tBatch("delete_confirm_message", { count: selectionCount }),
-          confirmText: permanent ? tActions("delete_forever") : tBatch("delete"),
-          variant: "destructive",
-        });
-        if (!confirmed) return;
-      } else if (!(await confirmMailRemoval("delete", selectionCount, confirmDialog, tRemove))) {
-        return;
-      }
-      const restore = permanent ? null : restoreBatchesForSelection(client);
-      await runBatchEmailAction(() => batchDelete(client, permanent), {
-        success: tNotifications("emails_deleted", { count: selectionCount }),
-        error: tNotifications("error_deleting"),
-        undo: undoMoveAction(client, restore, undo),
+  // Not `run`: the toolbar stays usable while it asks, and waits only once the user said yes.
+  const handleDelete = async () => {
+    if (!client || isProcessing) return;
+    try {
+      // Each message is destroyed or moved to the Trash by where it is, not by the folder on screen.
+      await deleteMessages(emailStore.getState, emailStore.setState, {
+        client, confirm: confirmAt(ask.confirm, selectionAt), t: tRoot, tRemove, undo, disableThreading,
+        beforeDelete: () => setIsProcessing(true),
       });
-    });
+    } catch (error) {
+      console.error("Mountain View toolbar action failed:", error);
+      toast.error(tNotifications("error_updating"));
+    } finally {
+      later(() => setIsProcessing(false), 400);
+    }
+  };
 
-  const selectedEmails = resolveSelectedEmails(useEmailStore.getState());
+  const handleArchive = async () => {
+    if (!client || isProcessing || !(await confirmMailRemoval("archive", selectionCount, confirmAt(ask.confirm, selectionAt), tRemove))) return;
+    await run(() => batchArchive(client), {
+      success: batchToastTitle(tRoot, "archive", selectionRows, disableThreading),
+      error: tNotifications("error_archiving"),
+      describeError: (error) => error instanceof ArchiveMailboxNotFoundError
+        ? tViewer("archive_mailbox_not_found")
+        : undefined,
+      undo: undoMoveAction(emailStore.getState, client, restoreBatchesForSelection(emailStore.getState, client), undo),
+    });
+  };
+
+  const selectedEmails = resolveSelectedEmails(emailStore.getState());
+  const selectedIdKey = selectedEmails.map((email) => email.id).join(" ");
+  const bulkContext = useMemo(() => ({ emailIds: selectedIdKey ? selectedIdKey.split(" ") : [] }), [selectedIdKey]);
+  // The selection as the list's bar counts it: conversations when it shows
+  // them, for the toasts of every batch action here (mail-18).
+  const selectionRows = selectionRowCount(selectedEmails, selectionCount, disableThreading);
   // "Remove from this folder" (#615), when every selected message is also in
   // another folder.
   const removeFromFolder = useRemoveFromFolder();
@@ -317,14 +344,15 @@ export function MvListToolbar({
 
   const handleMove = (mailboxId: string) => {
     closeMove();
-    const count = selectionCount;
-    const restore = client ? restoreBatchesForSelection(client) : null;
+    const restore = client ? restoreBatchesForSelection(emailStore.getState, client) : null;
     // What a mixed-account list moves to another account moves back that way.
     const receipts: CrossAccountMoveReceipt[] = [];
+    // "3 conversations moved to Family", as the list's bar says it (mail-18).
+    const destination = moveFolders.mailboxes.find((m) => m.id === mailboxId);
     void run(async () => (client ? batchMoveToMailbox(client, mailboxId, undefined, receipts) : false), {
-      success: tNotifications("emails_moved", { count }),
+      success: batchToastTitle(tRoot, "move", selectionRows, disableThreading, destination ? getMailboxPath(destination, moveFolders.mailboxes) : undefined),
       error: tNotifications("move_failed"),
-      undo: undoMoveAction(client, restore, undo, receipts),
+      undo: undoMoveAction(emailStore.getState, client, restore, undo, receipts),
     });
   };
 
@@ -334,7 +362,7 @@ export function MvListToolbar({
     const add = !appliedTags.includes(tagId);
     void run(async () => {
       if (client) {
-        await setSelectionTagWithUndo(client, tagId, add, {
+        await setSelectionTagWithUndo(emailStore.getState, client, tagId, add, {
           describe: (count) => tNotifications(add ? "emails_tagged" : "tag_removed_count", { count }),
           labels: undo,
         });
@@ -345,23 +373,30 @@ export function MvListToolbar({
   const handleSpam = () =>
     run(async () => {
       if (!client) return;
-      const ids = resolveSelectedEmails(useEmailStore.getState()).map((email) => email.id);
-      const restore = restoreBatchesForSelection(client);
+      // The ticks as the conversation rule lets Spam and Not spam take them.
+      const messages = ruleSelection(emailStore.getState, client, isInJunk ? "notSpam" : "spam");
+      if (messages.length === 0) {
+        toast.info(tRoot("notifications.spam_own_copies", { count: emailStore.getState().selectedEmailKeys.size }));
+        return;
+      }
+      const ids = messages.map((email) => email.id);
+      const restore = restoreBatchesFor(emailStore.getState, messages, client, undefined, { spam: true });
       try {
         if (isInJunk) {
-          if (await batchUndoSpam(client, ids)) toastWithUndo(tSpam("toast_not_spam_batch", { count: ids.length }), undoMoveAction(client, restore, undo));
+          if (await batchUndoSpam(client, ids)) toastWithUndo(tSpam("toast_not_spam_batch", { count: ids.length }), undoMoveAction(emailStore.getState, client, restore, undo));
         } else {
-          if (await batchMarkAsSpam(client, ids)) toastWithUndo(tSpam("toast_batch", { count: ids.length }), undoMoveAction(client, restore, undo));
+          if (await batchMarkAsSpam(client, ids)) toastWithUndo(tSpam("toast_batch", { count: ids.length }), undoMoveAction(emailStore.getState, client, restore, undo));
         }
       } catch {
         toast.error(isInJunk ? tSpam("error_not_spam") : tSpam("error"));
       }
     });
 
-  return (
+  return around(ask.place(
+    selectionAt,
     // 5px in, so select-all's box sits over the rows' boxes: a row draws its
     // 18px box 16px in (12px row padding + 4px), centred at 25px (#1473).
-    <div className="flex items-center gap-1 h-12 ps-[5px] pe-2 shrink-0">
+    <div ref={barRef} className="flex items-center gap-1 h-12 ps-[5px] pe-2 shrink-0" data-mv-list-toolbar="">
       <button
         type="button"
         role="checkbox"
@@ -419,7 +454,7 @@ export function MvListToolbar({
             <MailGroupByDateItem onPicked={closeMenu} />
             <ContextMenuSeparator />
             <ContextMenuItem
-              icon={MailOpen}
+              icon={CheckCheck}
               label={tFolder("mark_folder_read")}
               disabled={!onMarkFolderRead}
               onClick={() => {
@@ -429,7 +464,7 @@ export function MvListToolbar({
             />
             {onMarkAllFoldersRead && (
               <ContextMenuItem
-                icon={MailOpen}
+                icon={CheckCheck}
                 label={tFolder("mark_all_folders_read")}
                 onClick={() => {
                   closeMenu();
@@ -443,7 +478,7 @@ export function MvListToolbar({
               <>
                 <ContextMenuSeparator />
                 <ContextMenuItem
-                  icon={FolderX}
+                  icon={TrashX}
                   label={isInTrash ? tP2("empty_trash") : tP2("empty_spam")}
                   destructive
                   onClick={() => {
@@ -452,6 +487,9 @@ export function MvListToolbar({
                   }}
                 />
               </>
+            )}
+            {hasSelection && (
+              <PluginMenuSection surface="message-bulk-actions" context={bulkContext} mailboxRole={currentRole ?? null} root={barRef} onRan={closeMenu} />
             )}
           </div>
         </ContextMenu>
@@ -464,18 +502,7 @@ export function MvListToolbar({
             <ToolbarButton
               icon={Archive}
               label={tMenu("archive")}
-              onClick={() => run(async () => (
-                client && await confirmMailRemoval("archive", selectionCount, confirmDialog, tRemove)
-                  ? batchArchive(client)
-                  : false
-              ), {
-                success: tNotifications("emails_archived", { count: selectionCount }),
-                error: tNotifications("error_archiving"),
-                describeError: (error) => error instanceof ArchiveMailboxNotFoundError
-                  ? tViewer("archive_mailbox_not_found")
-                  : undefined,
-                undo: undoMoveAction(client, client ? restoreBatchesForSelection(client) : null, undo),
-              })}
+              onClick={() => void handleArchive()}
               disabled={isProcessing}
               busy={isProcessing}
             />
@@ -490,7 +517,7 @@ export function MvListToolbar({
           )}
           {phishing.available && (
             <ToolbarButton
-              icon={Fish}
+              icon={FishHook}
               label={tPhishing("action")}
               onClick={phishing.report}
               disabled={isProcessing}
@@ -500,14 +527,14 @@ export function MvListToolbar({
             <ToolbarButton
               icon={FolderX}
               label={tMenu("remove_from_folder")}
-              onClick={() => run(() => removeFromFolder(resolveSelectedEmails(useEmailStore.getState())))}
+              onClick={() => run(() => removeFromFolder(resolveSelectedEmails(emailStore.getState())))}
               disabled={isProcessing}
             />
           )}
           <ToolbarButton
             icon={Trash2}
             label={tBatch("delete")}
-            onClick={handleDelete}
+            onClick={() => void handleDelete()}
             disabled={isProcessing}
             className="hover:text-destructive"
           />
@@ -564,7 +591,7 @@ export function MvListToolbar({
                     alwaysFilter
                     onPick={handleMove}
                     onChooseFolder={chooseMoveFolder
-                      ? () => { closeMove(); chooseMoveFolder({ emails: selectedEmails, onMove: handleMove }); }
+                      ? () => { const anchorRect = pointAnchorRect(moveMenu.contextMenu.position.x, moveMenu.contextMenu.position.y); closeMove(); chooseMoveFolder({ emails: selectedEmails, onMove: handleMove, anchorRect }); }
                       : undefined}
                   />
                   {onCreateFolder && (
@@ -600,19 +627,23 @@ export function MvListToolbar({
             </button>
             <ContextMenu ref={tagMenu.menuRef} isOpen={tagOpen} position={tagMenu.contextMenu.position} onClose={closeTag}>
               <div className="w-64">
-                <TagPicker selectedIds={appliedTags} partialIds={partialTags} onToggle={handleToggleTag} scope={commonTagScope(selectedEmails)} />
+                <TagPicker selectedIds={appliedTags} partialIds={partialTags} onToggle={handleToggleTag} scope={commonTagScope(emailStore.getState, selectedEmails)} />
               </div>
             </ContextMenu>
           </div>
           <PluginActions
             surface="message-bulk-actions"
-            context={{ emailIds: selectedEmails.map((email) => email.id) }}
+            context={bulkContext}
             mailboxRole={currentRole ?? null}
             compact
-            className="shrink-0"
+            fold="shrink"
+            buttonClassName="w-10 h-10 px-0 rounded-full"
+            iconClassName="w-[18px] h-[18px]"
           />
           <span className="ms-2 text-sm text-muted-foreground truncate">
-            {tBatch("selected_messages", { count: selectionCount })}
+            {disableThreading
+              ? tBatch("selected_messages", { count: selectionCount })
+              : tRoot("mail_list_extra.selected_conversations", { count: selectionRows })}
           </span>
         </>
       )}
@@ -627,7 +658,6 @@ export function MvListToolbar({
         </span>
       )}
 
-      <ConfirmDialog {...confirmDialogProps} />
-    </div>
-  );
+    </div>,
+  ));
 }

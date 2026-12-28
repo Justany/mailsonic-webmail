@@ -4,6 +4,7 @@ import type { IJMAPClient } from "@/lib/jmap/client-interface";
 import { useAuthStore } from "@/stores/auth-store";
 import { useMailTransferStore } from "@/stores/mail-transfer-store";
 import { downloadAllowed } from "@/lib/download-guard";
+import { errorMessage } from "@/lib/error-message";
 
 export interface StartExportInput {
   format: ExportFormat;
@@ -34,13 +35,7 @@ export function startExport(input: StartExportInput): void {
     finished,
     progress: { phase: "running", exported: 0, failed: 0, failures: [], total: 0, fraction: 0 },
   });
-  void (async () => {
-    try {
-      await run();
-    } finally {
-      ended();
-    }
-  })();
+  void run().finally(ended);
   async function run() {
     let folders: ExportFolder[];
     try {
@@ -52,7 +47,7 @@ export function startExport(input: StartExportInput): void {
       await input.sink.abort().catch(() => {});
       useMailTransferStore.getState().updateProgress({
         phase: "failed", exported: 0, failed: 0, failures: [], total: 0, fraction: 0,
-        error: error instanceof Error ? error.message : String(error),
+        error: errorMessage(error),
       });
       return;
     }

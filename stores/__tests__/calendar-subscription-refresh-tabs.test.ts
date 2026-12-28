@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { subscriptionOwner, useCalendarStore } from '@/stores/calendar-store';
+import { useCalendarStore } from '@/stores/calendar-store';
+import { subscriptionOwner } from '@/stores/calendar/calendar-kinds';
 import { noteRefreshed, refreshedInAnyTab } from '@/lib/ical-subscription-refresh';
 
 // #716: subscriptions refresh in every open tab of the app, not only on the
@@ -15,7 +16,7 @@ const client = {
   uploadBlob: async () => ({ blobId: 'blob-feed' }),
   parseCalendarEvents: async () => [],
   getCalendarEvents: async () => [],
-  batchDeleteCalendarEvents: async () => {},
+  batchDeleteCalendarEvents: async () => ({ destroyed: [], notDestroyed: {} }),
   updateCalendarEvent: async () => {},
 };
 const owner = subscriptionOwner(client as never);

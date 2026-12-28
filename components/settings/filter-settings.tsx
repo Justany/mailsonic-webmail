@@ -1,50 +1,68 @@
 "use client";
 
 import { MoveButtons } from "@/components/ui/move-buttons";
-import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { useListReorder } from "@/hooks/use-list-reorder";
+import { useState, useEffect, useCallback, useMemo, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
 import { SettingsSection, ToggleSwitch, useAdvancedVisibility } from "./settings-section";
+import { SettingsLinkRow, goToSettings } from "./settings-link-row";
 import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
 import { TermInfo } from "@/components/ui/term";
-import { IconButton } from "@/components/ui/icon-button";
-import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { useConfirmDialog } from "@/hooks/use-confirm-dialog";
-import { RuleEditor } from "@/components/filters/rule-editor";
+import { useAskForAccount } from "@/components/ui/use-ask-for-account";
+import { useKeywordFormat } from "@/hooks/use-keyword-format";
+import { usePeriodStatus } from "@/hooks/use-period-status";
+import { RuleEditor, isAutomaticRuleName } from "@/components/filters/rule-editor";
 import { previewRule } from "@/lib/filters/rule-preview";
 import { SieveEditorModal } from "@/components/filters/sieve-editor-modal";
-import { useFilterStore } from "@/stores/filter-store";
+import { filtersReady, readFiltersIfChanged, useFilterStore, watchFilterReads, watchFilters } from "@/stores/filter-store";
 import { useAuthStore } from "@/stores/auth-store";
 import { useEmailStore } from "@/stores/email-store";
 import { useSettingsStore } from "@/stores/settings-store";
 import { toast } from "@/stores/toast-store";
-import type { FilterRule } from "@/lib/jmap/sieve-types";
+import type { FilterAction, FilterCondition, FilterRule } from "@/lib/jmap/sieve-types";
 import type { Mailbox } from "@/lib/jmap/types";
 import { forwardsAround, inRunOrder, worstCaseForwards } from "@/lib/filters/forward-limit";
-import { isPeriodBoundary, periodStatus, supportsPeriods } from "@/lib/sieve/period";
+import { isPeriodBoundary, periodStatus, periodTests, supportsPeriods } from "@/lib/sieve/period";
 import { supportsRegex } from "@/lib/sieve/regex";
-import { isManagedScriptName } from "@/lib/sieve/generator";
-import { formatDateTime } from "@/lib/utils";
+import {
+  isManagedScriptName, stripRuleForMetadata, supportsSpamGuard, vacationCommandLine, vacationForwardLines,
+} from "@/lib/sieve/generator";
+import { statementOf } from "@/lib/sieve/own-blocks";
+import { includedScripts, scriptActions, type ScriptAction } from "@/lib/sieve/script-actions";
+import { parseScript } from "@/lib/sieve/parser";
+import { cn } from "@/lib/cn";
+import { debug } from "@/lib/debug";
+import { formatDateTime } from "@/lib/date-format";
 import { useVacationStore } from "@/stores/vacation-store";
 import { useManagedAccountStore } from "@/stores/managed-account-store";
+import { FiltersChangedError, FiltersNotLoadedError } from "@/lib/filters/account-filters";
 import { runRuleOnScope, type ApplyScope } from "@/lib/filters/rule-scope";
 import { resolveMailboxRuleTarget } from "@/lib/filters/quick-rule-target";
 import { localizeMailboxName } from "@/lib/mailbox-label";
-import {
-  Plus,
-  GripVertical,
-  Trash2,
-  Code,
-  AlertTriangle,
-  Loader2,
-  Filter,
-  RotateCcw,
-  PalmtreeIcon,
-  Lock,
-} from "@/components/icons";
+import { knownPlugins, subscribeKnownPlugins } from "@/lib/plugin-sandbox/known-plugins";
+import { Plus, GripVertical, Loader2, ArrowRight } from "@/components/icons";
+import { moveItem } from "@/lib/move-item";
 
 function isReadonlyRule(r: FilterRule): boolean {
   return r.origin === "external" || r.origin === "opaque";
 }
+
+/** Whether both are the same rule with the same content. */
+function isSameRule(a: FilterRule, b: FilterRule): boolean {
+  return JSON.stringify(stripRuleForMetadata(a)) === JSON.stringify(stripRuleForMetadata(b));
+}
+
+/** The app a rule was made in (lib/sieve/parser.ts names the ones it knows), or null. */
+function originApp(r: FilterRule): string | null {
+  return r.originLabel && r.originLabel !== "External" ? r.originLabel : null;
+}
+
+/** How many values of one condition the sentence names before "and 2 more". */
+const VALUES_SHOWN = 3;
+
+/** Comparisons that read without their word: "From acme.com", not "From contains acme.com". */
+const PLAIN_COMPARATORS = new Set(["contains", "is", "address_is", "domain_is"]);
 
 /**
  * The rule's period ("5 Oct 2026, 08:00 – …") and, for a rule that is on,
@@ -66,166 +84,177 @@ function usePeriodLabel(rule: FilterRule): { range: string; status: string | nul
   };
 }
 
-export function RuleSummary({ rule }: { rule: FilterRule }) {
+/**
+ * "Out of office is on", with the way to its settings, while the auto-reply
+ * answers: not before its period, nor after it.
+ */
+function VacationActiveRow() {
   const t = useTranslations("settings.filters");
-  const period = usePeriodLabel(rule);
-
-  const conditions = rule.conditions.slice(0, 2).map((c) => {
-    const field = t(`condition_fields.${c.field}`);
-    // "All messages" says it all: no comparator, no value.
-    if (c.field === "all") return field;
-    const comparator = t(`comparators.${c.comparator}`);
-    // has_any is a no-value test ("attachment is present"); appending
-    // `""` would look broken in the summary line.
-    if (c.field === "attachment" && c.comparator === "has_any") {
-      return `${field} ${comparator}`;
-    }
-    // Multi-value conditions render as "a" / "b" / "c" with the locale's
-    // OR-glue between items so the line still reads as natural language.
-    const valueStr = Array.isArray(c.value)
-      ? c.value.map((v) => `"${v}"`).join(` ${t("or")} `)
-      : `"${c.value}"`;
-    return `${field} ${comparator} ${valueStr}`;
-  });
-
-  const joiner = rule.matchType === "all" ? t("and") : t("or");
-
-  const extra = rule.conditions.length > 2
-    ? ` (+${rule.conditions.length - 2})`
-    : "";
-
-  const actions = rule.actions.slice(0, 2).map((a) => {
-    const action = t(`action_types.${a.type}`);
-    return a.value ? `${action} "${a.value}"` : action;
-  });
-
+  const fromDate = useVacationStore((s) => s.fromDate);
+  const toDate = useVacationStore((s) => s.toDate);
+  const period = usePeriodStatus(fromDate, toDate);
+  if (period === "scheduled" || period === "expired") return null;
   return (
-    <div className="text-xs text-muted-foreground break-words">
-      <span className="inline">
-        {conditions.map((cond, i) => (
-          <span key={i}>
-            {i > 0 && <span className="italic opacity-70"> {joiner} </span>}
-            {cond}
-          </span>
-        ))}
-        {extra}
-      </span>
-      {" "}<span className="mx-0.5 opacity-50">→</span>{" "}
-      <span className="inline">
-        {actions.map((act, i) => (
-          <span key={i}>
-            {i > 0 && ", "}
-            {act}
-          </span>
-        ))}
-      </span>
-      {period && <span className="ms-1">· {period.range}{period.status && ` (${period.status})`}</span>}
-    </div>
+    <SettingsLinkRow
+      label={t("vacation_active")}
+      description={t("vacation_active_description")}
+      button={t("vacation_configure")}
+      onClick={() => goToSettings("vacation")}
+    />
   );
 }
 
-export function VisualRuleSummary({ rule }: { rule: FilterRule }) {
+/**
+ * A rule as one line a person can read: which mail, an arrow, what happens
+ * to it ("From lufthansa.com or bahn.de → Move to folder Travel"). Values
+ * go without quotes, the folder and tag in bold, a long list of values as
+ * "and 2 more".
+ */
+export function RuleSummary({ rule, primary = false }: { rule: FilterRule; primary?: boolean }) {
   const t = useTranslations("settings.filters");
+  const tEditor = useTranslations("settings.filters.editor");
+  const { tagName } = useKeywordFormat();
   const period = usePeriodLabel(rule);
 
-  const joiner = rule.matchType === "all" ? t("and") : t("or");
-  const matchLabel = rule.matchType === "all" ? t("match_all_conditions") : t("match_any_condition");
+  const values = (value: string | string[]) => {
+    const list = (Array.isArray(value) ? value : [value]).filter((v) => v !== "");
+    if (list.length <= 1) return list[0] ?? "";
+    if (list.length > VALUES_SHOWN) {
+      return `${list.slice(0, VALUES_SHOWN).join(", ")} ${t("and_more", { count: list.length - VALUES_SHOWN })}`;
+    }
+    return `${list.slice(0, -1).join(", ")} ${t("or")} ${list[list.length - 1]}`;
+  };
+
+  const condition = (c: FilterCondition) => {
+    if (c.field === "all") return t("condition_fields.all");
+    if (c.field === "attachment") {
+      return c.comparator === "has_any" ? tEditor("has_attachment") : `${tEditor("attachment_type")} ${values(c.value)}`;
+    }
+    const field = c.field === "header" ? (c.headerName || t("condition_fields.header")) : t(`condition_fields.${c.field}`);
+    // A locale may leave a comparison without words of its own (Mongolian "starts with").
+    const comparison = PLAIN_COMPARATORS.has(c.comparator) ? "" : t(`comparators.${c.comparator}`);
+    return [field, comparison, values(c.value)].filter(Boolean).join(" ");
+  };
+
+  const action = (a: FilterAction): ReactNode => {
+    const label = t(`action_types.${a.type}`);
+    if ((a.type === "move" || a.type === "copy") && a.value) {
+      return <>{label} <strong className="font-medium text-foreground">{a.value.split("/").pop()}</strong></>;
+    }
+    if (a.type === "add_label" && a.value) {
+      return <>{label} <strong className="font-medium text-foreground">{tagName(a.value)}</strong></>;
+    }
+    if (a.type === "forward" && a.value) return `${label} ${a.value}`;
+    return label;
+  };
+
+  const joiner = ` ${rule.matchType === "all" ? t("and") : t("or")} `;
+  // Several forwards are one action with several addresses.
+  const shownActions = rule.actions.filter((a, i) => a.type !== "forward" || rule.actions.findIndex((b) => b.type === "forward") === i);
+  const forwards = rule.actions.filter((a) => a.type === "forward").map((a) => a.value ?? "");
 
   return (
-    <div className="mt-1.5 space-y-1 text-xs">
-      <div className="flex items-baseline gap-1.5 flex-wrap">
-        <span className="text-[0.6875rem] font-semibold text-blue-500 dark:text-blue-400">
-          {t("if")}
+    <p className={cn("text-sm break-words", primary ? "text-foreground" : "text-muted-foreground")} data-testid="rule-summary">
+      {rule.conditions.map(condition).join(joiner)}
+      {" "}<ArrowRight className="mx-0.5 inline w-3.5 h-3.5" aria-label={t("then")} />{" "}
+      {shownActions.map((a, i) => (
+        <span key={i}>
+          {i > 0 && ", "}
+          {a.type === "forward" ? `${t("action_types.forward")} ${values(forwards)}` : action(a)}
         </span>
-        {rule.conditions.map((c, i) => {
-          const field = t(`condition_fields.${c.field}`);
-          // "All messages" says it all: no comparator, no value.
-          const everyMessage = c.field === "all";
-          const comparator = everyMessage ? null : t(`comparators.${c.comparator}`);
-          return (
-            <span key={i} className="contents">
-              {i > 0 && (
-                <span className="text-[0.625rem] text-muted-foreground italic">{joiner}</span>
-              )}
-              <span className="inline-flex min-w-0 max-w-full items-baseline gap-1 px-1.5 py-px rounded-sm bg-muted/60 text-foreground">
-                <span className="shrink-0 font-medium text-blue-600 dark:text-blue-400">{field}</span>
-                {!everyMessage && <span className="shrink-0 text-muted-foreground">{comparator}</span>}
-                {!everyMessage && !(c.field === "attachment" && c.comparator === "has_any") && (
-                  // The values of one condition stay in its chip, where "or"
-                  // cannot be mistaken for the joiner between conditions. They
-                  // wrap between each other under the first value, the "or"
-                  // leading the next line; a single value too long for any
-                  // line breaks inside itself instead of leaving the card.
-                  <span className="flex min-w-0 flex-wrap items-baseline gap-x-1 text-foreground">
-                    {(Array.isArray(c.value) ? c.value : [c.value]).map((v, k) => (
-                      <span key={k} className="min-w-0 wrap-anywhere">
-                        {k > 0 && (
-                          <span className="text-muted-foreground italic">{t("or")} </span>
-                        )}
-                        “{v}”
-                      </span>
-                    ))}
-                  </span>
-                )}
-              </span>
-            </span>
-          );
-        })}
-        <span className="text-[0.625rem] text-muted-foreground italic">({matchLabel})</span>
-      </div>
+      ))}
+      {period && <span className="ms-1">({period.range}{period.status && `, ${period.status}`})</span>}
+    </p>
+  );
+}
 
-      <div className="flex items-baseline gap-1.5 flex-wrap">
-        <span className="text-[0.6875rem] font-semibold text-emerald-500 dark:text-emerald-400">
-          {t("then")}
-        </span>
-        {rule.actions.map((a, i) => {
-          const action = t(`action_types.${a.type}`);
-          return (
-            <span key={i} className="contents">
-              {i > 0 && (
-                <span className="text-muted-foreground">›</span>
-              )}
-              <span className="inline-flex min-w-0 max-w-full items-baseline gap-1 px-1.5 py-px rounded-sm bg-muted/60 text-foreground">
-                <span className="shrink-0 font-medium text-emerald-600 dark:text-emerald-400">{action}</span>
-                {a.value && <span className="min-w-0 wrap-anywhere text-muted-foreground">“{a.value}”</span>}
-              </span>
-            </span>
-          );
-        })}
-      </div>
+/** A name or address among other words, whatever direction it is written in. */
+const isolated = (text: string) => `\u2068${text}\u2069`;
 
-      {period && (
-        <div className="flex items-baseline gap-1.5 flex-wrap">
-          <span className="text-[0.6875rem] font-semibold text-violet-500 dark:text-violet-400">
-            {t("period_title")}
-          </span>
-          <span className="min-w-0 max-w-full px-1.5 py-px rounded-sm bg-muted/60 text-foreground wrap-anywhere">
-            {period.range}
-          </span>
-          {period.status && (
-            <span className="text-[0.625rem] text-muted-foreground italic">({period.status})</span>
-          )}
-        </div>
+/** What part of a script does, in words: "Forward to bob@example.org, Mark as read". */
+function useActionWords(): (actions: ScriptAction[]) => string {
+  const t = useTranslations("settings.filters");
+  const tVacation = useTranslations("settings.vacation");
+  const { tagName } = useKeywordFormat();
+  return (actions) => [...new Set(actions.map((a) => a.type))].map((type) => {
+    const values = actions.filter((a) => a.type === type && a.value)
+      .map((a) => isolated(type === "add_label" ? tagName(a.value) : a.value));
+    const shown = values.slice(0, VALUES_SHOWN).join(", ");
+    const list = values.length > VALUES_SHOWN ? `${shown} ${t("and_more", { count: values.length - VALUES_SHOWN })}` : shown;
+    if (type === "other") return list;
+    const label = type === "reply" ? tVacation("auto_reply.title") : t(`action_types.${type}`);
+    return list ? `${label} ${list}` : label;
+  }).join(", ");
+}
+
+/** A part of the script that is no rule of this page. */
+interface ScriptPart {
+  key: string;
+  /** What it says it is. Anybody can write a name, so it is only quoted. */
+  name: string;
+  script: string;
+  remove: () => void;
+}
+
+/** A script the editor can't show as a rule, read-only, with the way to the raw editor. */
+function ScriptView({ title, note, script, included, onEdit, onClose }: {
+  title: string;
+  note?: string;
+  script: string;
+  /** The scripts it runs, by name. */
+  included: ReadonlyMap<string, string>;
+  onEdit?: () => void;
+  onClose: () => void;
+}) {
+  const t = useTranslations("settings.filters");
+  const tCommon = useTranslations("common");
+  return (
+    <Dialog
+      isOpen
+      onClose={onClose}
+      title={title}
+      description={note}
+      size="lg"
+      testId="filter-script-view"
+      footer={(
+        <>
+          {onEdit && <Button variant="outline" className="me-auto" onClick={onEdit}>{t("open_sieve_editor")}</Button>}
+          <Button onClick={onClose}>{tCommon("close")}</Button>
+        </>
       )}
-    </div>
+    >
+      <pre dir="ltr" className="text-xs font-mono whitespace-pre-wrap break-all text-foreground bg-muted rounded-md p-3 max-h-[50vh] overflow-y-auto">
+        {script.trim()}
+      </pre>
+      {[...included].map(([name, text]) => (
+        <div key={name} className="mt-3" data-testid="included-script">
+          <p className="mb-1 text-sm font-medium text-foreground"><bdi>{name}</bdi></p>
+          <pre dir="ltr" className="text-xs font-mono whitespace-pre-wrap break-all text-foreground bg-muted rounded-md p-3 max-h-[30vh] overflow-y-auto">
+            {text.trim()}
+          </pre>
+        </div>
+      ))}
+    </Dialog>
   );
 }
 
 export function FilterSettings() {
   const t = useTranslations("settings.filters");
   const tNotifications = useTranslations("notifications");
-  const tSidebar = useTranslations("sidebar");
-  // The raw script editor is for people who asked for the advanced settings,
-  // unless the script is one only it can edit. A search result shows it once.
-  // It follows the switch itself too, so it stays hidden outside a settings page.
+  const tConflict = useTranslations("offlineConflicts");
+  const tSafety = useTranslations("plugin_safety");
+  const tVacation = useTranslations("settings.vacation");
+  const actionWords = useActionWords();
+  // The raw script editor is for people who asked for the advanced settings;
+  // a search result shows it once. It follows the switch itself too, so it
+  // stays hidden outside a settings page.
   const showAdvanced = useSettingsStore((s) => s.showAdvancedSettings);
   const rawEditor = useAdvancedVisibility(true);
   const showRawEditor = rawEditor.visible && (showAdvanced || rawEditor.revealed);
-  const { client } = useAuthStore();
+  const tSidebar = useTranslations("sidebar");
+  const { client, activeAccountId } = useAuthStore();
   const storeMailboxes = useEmailStore((s) => s.mailboxes);
   const fetchMailboxes = useEmailStore((s) => s.fetchMailboxes);
-  const expandedFilterView = useSettingsStore((s) => s.expandedFilterView);
-  const updateSetting = useSettingsStore((s) => s.updateSetting);
 
   const {
     rules,
@@ -240,6 +269,11 @@ export function FilterSettings() {
     vacationScriptName,
     vacationForward,
     serverRules,
+    pluginSections,
+    removePluginSection,
+    removeScriptRule,
+    serverScript,
+    selectedAccountId,
     sieveCapabilities,
     selectAccount,
     saveFilters,
@@ -311,8 +345,8 @@ export function FilterSettings() {
   const [editingRule, setEditingRule] = useState<FilterRule | undefined>();
   const [showRuleModal, setShowRuleModal] = useState(false);
   const [showSieveEditor, setShowSieveEditor] = useState(false);
-  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
-  const draggedIndexRef = useRef<number | null>(null);
+  // A rule or part of the script the editor can't show as a rule, read-only.
+  const [scriptView, setScriptView] = useState<{ title: string; note?: string; script: string; editable: boolean } | null>(null);
 
   // A message can collect only so many forwards on this server. The rules run
   // in the order listed, behind the out of office forwarding, and one that
@@ -342,54 +376,280 @@ export function FilterSettings() {
     }
   }, [client, isSupported, managedAccountId, selectAccount]);
 
+  const reportSaveFailed = useCallback(
+    (error: unknown) => {
+      const title = tNotifications("filters_save_failed");
+      if (error instanceof FiltersNotLoadedError) toast.error(title, t(error.stillReading ? "loading" : "fetch_error"));
+      else if (error instanceof FiltersChangedError) toast.error(title, tConflict("changed"));
+      else toast.error(title);
+    },
+    [t, tConflict, tNotifications]
+  );
+
+  // Undo from a toast, also right after the save it undoes, while the filters
+  // are read again. `putBack` goes by what is there then.
+  const undoWith = useCallback(
+    async (isOnScreen: () => boolean, putBack: () => (() => void) | null) => {
+      if (!client) return;
+      try {
+        // Another account's filters are on screen: it can't go in there.
+        const ready = isOnScreen() ? filtersReady(client) : null;
+        if (ready) await ready;
+        if (!isOnScreen()) {
+          toast.error(tNotifications("filters_save_failed"));
+          return;
+        }
+        if (useFilterStore.getState().isOpaque) {
+          toast.error(tNotifications("filters_save_failed"), tNotifications("rule_undo_conflict"));
+          return;
+        }
+        const takeOut = putBack();
+        // It is there already.
+        if (!takeOut) return;
+        const stillThere = watchFilterReads();
+        try {
+          await saveFilters(client);
+        } catch (error) {
+          if (stillThere()) takeOut();
+          throw error;
+        }
+      } catch (error) {
+        reportSaveFailed(error);
+      }
+    },
+    [client, saveFilters, reportSaveFailed, tNotifications]
+  );
+
   const handleToggle = useCallback(
     async (ruleId: string) => {
+      const stillThere = watchFilterReads();
       toggleRule(ruleId);
       if (client) {
         try {
           await saveFilters(client);
-        } catch {
-          toggleRule(ruleId);
-          toast.error(tNotifications("filters_save_failed"));
+        } catch (error) {
+          if (stillThere()) toggleRule(ruleId);
+          reportSaveFailed(error);
         }
       }
     },
-    [client, toggleRule, saveFilters, tNotifications]
+    [client, toggleRule, saveFilters, reportSaveFailed]
   );
 
   // A rule can be put back as it was, so it goes at once with an Undo (R3).
   const handleDelete = useCallback(
     async (ruleId: string) => {
+      const isOnScreen = watchFilters();
+      if (client) {
+        try {
+          const ready = filtersReady(client);
+          if (ready) await ready;
+        } catch (error) {
+          reportSaveFailed(error);
+          return;
+        }
+      }
       const before = useFilterStore.getState().rules;
       const deletedRule = before.find((r) => r.id === ruleId);
       if (!deletedRule) return;
-      deleteRule(ruleId);
+      const above = before.slice(0, before.indexOf(deletedRule)).map((r) => r.id);
+      const stillThere = watchFilterReads();
+      if (isReadonlyRule(deletedRule)) removeScriptRule(ruleId);
+      else deleteRule(ruleId);
       if (!client) return;
-      const putBack = () => useFilterStore.setState({ rules: before });
+      // That rule alone, below the closest rule that was above it: the others may have changed since.
+      const putBack = () => {
+        const { rules: current } = useFilterStore.getState();
+        if (current.some((r) => r.id === ruleId)) return null;
+        const at = current.findLastIndex((r) => above.includes(r.id)) + 1;
+        useFilterStore.setState({ rules: [...current.slice(0, at), deletedRule, ...current.slice(at)] });
+        return () => useFilterStore.setState((s) => ({ rules: s.rules.filter((r) => r.id !== ruleId) }));
+      };
       try {
         await saveFilters(client);
-      } catch {
-        putBack();
-        toast.error(tNotifications("filters_save_failed"));
+      } catch (error) {
+        if (stillThere()) putBack();
+        reportSaveFailed(error);
         return;
       }
       toast.success(tNotifications("filters_deleted"), {
-        action: {
-          label: tNotifications("rule_undo"),
-          onClick: () => {
-            if (useFilterStore.getState().rules.some((r) => r.id === ruleId)) return;
-            const current = useFilterStore.getState().rules;
-            putBack();
-            saveFilters(client).catch(() => {
-              useFilterStore.setState({ rules: current });
-              toast.error(tNotifications("filters_save_failed"));
-            });
-          },
-        },
+        action: { label: tNotifications("rule_undo"), onClick: () => void undoWith(isOnScreen, putBack) },
       });
     },
-    [client, deleteRule, saveFilters, tNotifications]
+    [client, deleteRule, removeScriptRule, saveFilters, reportSaveFailed, undoWith, tNotifications]
   );
+
+  // Everything else the script runs: each part says what it does, can be
+  // opened and removed. Nothing here is judged by its name or its marker.
+  const installedPlugins = useSyncExternalStore(subscribeKnownPlugins, knownPlugins, knownPlugins);
+
+  // The texts of the account's scripts, for what the filters include. Null
+  // while they are read; a script that can't be read is shown by its name.
+  const [scriptTexts, setScriptTexts] = useState<{ of: string; texts: ReadonlyMap<string, string> } | null>(null);
+  const runsVacationScript = includeVacation || !!serverScript?.vacationActive;
+  const includes = runsVacationScript || /\binclude\b/i.test(rawScript);
+  useEffect(() => {
+    if (!includes || !client || !selectedAccountId || isLoading) return;
+    let live = true;
+    void (async () => {
+      const texts = new Map<string, string>();
+      try {
+        const list = await client.getSieveScripts(selectedAccountId);
+        await Promise.all(list.map(async (script) => {
+          try {
+            texts.set(script.name, await client.getSieveScriptContent(script.blobId, selectedAccountId));
+          } catch (error) {
+            debug.warn("filters", "Could not read an included script:", error);
+          }
+        }));
+      } catch (error) {
+        debug.warn("filters", "Could not read the included scripts:", error);
+      }
+      if (live) setScriptTexts({ of: selectedAccountId, texts });
+    })();
+    return () => { live = false; };
+  }, [includes, client, selectedAccountId, isLoading, rawScript]);
+  const included = useMemo(
+    () => (scriptTexts?.of === selectedAccountId ? scriptTexts.texts : new Map<string, string>()),
+    [scriptTexts, selectedAccountId],
+  );
+
+  // A part goes at once with an Undo, like a rule. `putBack` returns null when
+  // it is there already, else what takes it out again. `after` runs once the
+  // script is saved; what it returns goes with the Undo.
+  const removePart = async (
+    remove: () => void,
+    putBack: () => (() => void) | null,
+    { sections, after }: { sections?: string[]; after?: () => Promise<(() => Promise<unknown>) | undefined> } = {},
+  ) => {
+    if (!client) return;
+    const isOnScreen = watchFilters();
+    const stillThere = watchFilterReads();
+    remove();
+    let undoAfter: (() => Promise<unknown>) | undefined;
+    try {
+      await saveFilters(client, sections);
+      undoAfter = await after?.();
+    } catch (error) {
+      if (stillThere()) putBack();
+      reportSaveFailed(error);
+      return;
+    }
+    toast.success(tNotifications("filters_deleted"), {
+      action: {
+        label: tNotifications("rule_undo"),
+        onClick: () => void undoWith(isOnScreen, putBack).then(() => undoAfter?.()).catch(reportSaveFailed),
+      },
+    });
+  };
+
+  /** The Out of office page and the server follow a reply taken out of the script. */
+  const switchReplyOff = async () => {
+    const vacation = useVacationStore.getState();
+    if (!client || !isPrimaryAccount || !vacation.isSupported) return undefined;
+    await vacation.fetchVacationResponse(client);
+    if (!useVacationStore.getState().isEnabled) return undefined;
+    await vacation.updateVacationResponse(client, { isEnabled: false });
+    return () => vacation.updateVacationResponse(client, { isEnabled: true });
+  };
+
+  const parts: ScriptPart[] = [];
+  const outOfOffice = tVacation("title");
+  if (runsVacationScript && scriptTexts?.of === selectedAccountId) {
+    parts.push({
+      key: "vacation-script",
+      name: outOfOffice,
+      script: `include :personal "${vacationScriptName}";`,
+      remove: () => void removePart(
+        () => useFilterStore.setState({ includeVacation: false }),
+        () => {
+          if (useFilterStore.getState().includeVacation) return null;
+          useFilterStore.setState({ includeVacation: true });
+          return () => useFilterStore.setState({ includeVacation: false });
+        },
+        { after: switchReplyOff },
+      ),
+    });
+  }
+  if (vacationSettings?.isEnabled) {
+    parts.push({
+      key: "vacation-reply",
+      name: outOfOffice,
+      script: vacationCommandLine(vacationSettings),
+      remove: () => void removePart(
+        () => useFilterStore.setState({ vacationSettings: null }),
+        () => {
+          if (useFilterStore.getState().vacationSettings) return null;
+          useFilterStore.setState({ vacationSettings });
+          return () => useFilterStore.setState({ vacationSettings: null });
+        },
+      ),
+    });
+  }
+  if (vacationForward?.enabled) {
+    // Switched off, as on the Out of office page: the address stays there.
+    const set = (enabled: boolean) => useFilterStore.setState({ vacationForward: { ...vacationForward, enabled } });
+    parts.push({
+      key: "vacation-forward",
+      name: outOfOffice,
+      script: statementOf(vacationForwardLines(
+        vacationForward, periodTests(vacationForward) ?? [], supportsSpamGuard(sieveCapabilities?.sieveExtensions),
+      ).join("\n")),
+      remove: () => void removePart(
+        () => set(false),
+        () => {
+          if (useFilterStore.getState().vacationForward?.enabled) return null;
+          set(true);
+          return () => set(false);
+        },
+        {
+          after: async () => {
+            if (client && isPrimaryAccount) void useVacationStore.getState().fetchVacationResponse(client);
+            return undefined;
+          },
+        },
+      ),
+    });
+  }
+  if (serverRules) {
+    parts.push({
+      key: "server-rules",
+      name: t("server_rules"),
+      script: serverRules,
+      remove: () => void removePart(
+        () => useFilterStore.setState({ serverRules: "" }),
+        () => {
+          if (useFilterStore.getState().serverRules) return null;
+          useFilterStore.setState({ serverRules });
+          return () => useFilterStore.setState({ serverRules: "" });
+        },
+      ),
+    });
+  }
+  // One row for each id: a save takes all sections of one id out.
+  for (const id of new Set(pluginSections.map((section) => section.id))) {
+    const own = pluginSections.filter((section) => section.id === id);
+    parts.push({
+      key: `section-${id}`,
+      name: installedPlugins.find((p) => p.id === id)?.name ?? id,
+      script: own.map((section) => section.text).join("\n\n"),
+      remove: () => void removePart(
+        () => removePluginSection(id),
+        () => {
+          const current = useFilterStore.getState().pluginSections;
+          if (current.some((section) => section.id === id)) return null;
+          useFilterStore.setState({ pluginSections: [...current, ...own] });
+          return () => removePluginSection(id);
+        },
+        { sections: [id] },
+      ),
+    });
+  }
+  // The server's own script stays included while the auto-reply is off. It
+  // then has nothing that runs, and there is nothing to say about it.
+  const shownParts = parts
+    .map((part) => ({ ...part, actions: scriptActions(part.script, included) }))
+    .filter((part) => part.key !== "vacation-script" || part.actions.length > 0);
 
   // A rule only sees new mail. Its dialog offers to sort what is already in
   // the Inbox too, as Gmail's "Also apply filter to matching conversations"
@@ -397,29 +657,115 @@ export function FilterSettings() {
   const inboxOffer = useMemo(() => {
     if (!isPrimaryAccount || !client) return null;
     const inbox = storeMailboxes.find((m) => m.role === "inbox" && !m.isShared);
-    const target = inbox ? resolveMailboxRuleTarget(inbox) : null;
+    const target = inbox ? resolveMailboxRuleTarget(useEmailStore.getState, inbox)?.target ?? null : null;
     if (!inbox || !target || target.client !== client) return null;
     const folder = localizeMailboxName(inbox.role, inbox.name, (k) => tSidebar(`mailboxes.${k}`));
     return { inbox, target, folder };
   }, [isPrimaryAccount, client, storeMailboxes, tSidebar]);
 
+  // The script the open dialog started from, and the save it waits with: one
+  // at a time, dropped when the dialog is closed before it went out.
+  const dialogScript = useRef("");
+  // Whether the filters on screen are still those of the account it opened for.
+  const dialogOnScreen = useRef<() => boolean>(() => true);
+  const dialogSave = useRef<object | null>(null);
+  // The raw editor's save was refused: the script is this one by now.
+  const [sieveConflict, setSieveConflict] = useState<{ script: string } | null>(null);
+  const openSieveEditor = () => {
+    dialogScript.current = rawScript;
+    dialogSave.current = null;
+    dialogOnScreen.current = watchFilters();
+    setSieveConflict(null);
+    setShowSieveEditor(true);
+  };
+  const closeSieveEditor = () => {
+    dialogSave.current = null;
+    setShowSieveEditor(false);
+  };
+  const openEditor = (rule?: FilterRule) => {
+    dialogScript.current = rawScript;
+    dialogSave.current = null;
+    dialogOnScreen.current = watchFilters();
+    setEditingRule(rule);
+    setShowRuleModal(true);
+  };
+  const closeEditor = useCallback(() => {
+    dialogSave.current = null;
+    setShowRuleModal(false);
+    setEditingRule(undefined);
+  }, []);
+  // What was typed for one account never goes into another one.
+  useEffect(() => () => {
+    closeEditor();
+    setShowSieveEditor(false);
+  }, [activeAccountId, managedAccountId, closeEditor]);
+
+  /**
+   * Makes the filters ready for a dialog's save, once a running read is done.
+   * False when it can't go out: the dialog then stays open with what was typed.
+   * `report` says why.
+   */
+  const readyForDialogSave = useCallback(
+    async (fits: () => boolean, report: (error: unknown) => void = reportSaveFailed): Promise<boolean> => {
+      if (!client) return true;
+      if (dialogSave.current) return false;
+      const save = {};
+      dialogSave.current = save;
+      const isOnScreen = dialogOnScreen.current;
+      try {
+        const ready = filtersReady(client);
+        if (ready) await ready;
+        if (isOnScreen()) await readFiltersIfChanged(client);
+        // Closed while it waited: what was typed was given up.
+        if (dialogSave.current !== save) return false;
+        if (!isOnScreen()) throw new FiltersNotLoadedError();
+        if (!fits()) throw new FiltersChangedError();
+        return true;
+      } catch (error) {
+        if (dialogSave.current === save) {
+          dialogSave.current = null;
+          report(error);
+        }
+        return false;
+      }
+    },
+    [client, reportSaveFailed]
+  );
+
   const handleSaveRule = useCallback(
     async (rule: FilterRule, options?: { applyTo: ApplyScope }) => {
-      const previousRules = [...rules];
-      if (editingRule) {
+      // The rule goes in by its id, next to what changed since the dialog
+      // opened, unless that very rule changed.
+      const fits = () => {
+        const { isOpaque: byHand, rawScript: now, rules: current } = useFilterStore.getState();
+        if (byHand) return false;
+        if (!editingRule || now === dialogScript.current) return true;
+        const rule = current.find((r) => r.id === editingRule.id);
+        // The dialog may have opened on a change that was still being saved:
+        // the rule is then as it was shown, or as before when that save failed.
+        const before = parseScript(dialogScript.current).rules.find((r) => r.id === editingRule.id);
+        if (rule && (isSameRule(rule, editingRule) || (!!before && isSameRule(rule, before)))) return true;
+        // The user is told; saving once more puts this rule in all the same.
+        dialogScript.current = now;
+        return false;
+      };
+      if (!(await readyForDialogSave(fits))) return;
+      const { rules: previousRules } = useFilterStore.getState();
+      const stillThere = watchFilterReads();
+      // A rule whose first save failed while its dialog was open is not there to be changed.
+      if (editingRule && previousRules.some((r) => r.id === rule.id)) {
         updateRule(rule.id, rule);
       } else {
         addRule(rule);
       }
-      setShowRuleModal(false);
-      setEditingRule(undefined);
+      closeEditor();
 
       if (client) {
         try {
           await saveFilters(client);
-        } catch {
-          useFilterStore.setState({ rules: previousRules });
-          toast.error(tNotifications("filters_save_failed"));
+        } catch (error) {
+          if (stillThere()) useFilterStore.setState({ rules: previousRules });
+          reportSaveFailed(error);
           return;
         }
         // The box in the dialog: run the saved rule over the Inbox now.
@@ -432,46 +778,74 @@ export function FilterSettings() {
         }
       }
     },
-    [editingRule, updateRule, addRule, rules, client, saveFilters, tNotifications, inboxOffer, t]
+    [editingRule, updateRule, addRule, client, closeEditor, readyForDialogSave, saveFilters, reportSaveFailed, tNotifications, inboxOffer, t]
   );
 
   const handleSaveSieve = useCallback(
     async (content: string) => {
+      // The editor itself says so and offers the current script.
+      const report = (error: unknown) => {
+        if (error instanceof FiltersChangedError) setSieveConflict({ script: useFilterStore.getState().rawScript });
+        else reportSaveFailed(error);
+      };
+      // It replaces the whole script: only the one it was typed over, or the
+      // one shown in the editor since.
+      if (!(await readyForDialogSave(() => useFilterStore.getState().rawScript === dialogScript.current, report))) return;
+      const save = dialogSave.current;
+      const stillThere = watchFilterReads();
+      const { isOpaque: wasOpaque, rawScript: before, rules: rulesBefore } = useFilterStore.getState();
       setRawScript(content);
       useFilterStore.setState({ isOpaque: true, rules: [] });
       if (client) {
         try {
           await saveFilters(client);
           toast.success(tNotifications("filters_saved"));
-          setShowSieveEditor(false);
-        } catch {
-          toast.error(tNotifications("filters_save_failed"));
+          if (dialogSave.current === save) setShowSieveEditor(false);
+        } catch (error) {
+          // Nothing changed on the server. The editor keeps what was typed.
+          if (stillThere()) useFilterStore.setState({ isOpaque: wasOpaque, rawScript: before, rules: rulesBefore });
+          report(error);
+        } finally {
+          if (dialogSave.current === save) dialogSave.current = null;
         }
       }
     },
-    [client, setRawScript, saveFilters, tNotifications]
+    [client, readyForDialogSave, setRawScript, saveFilters, reportSaveFailed, tNotifications]
   );
 
-  const { dialogProps: confirmProps, confirm } = useConfirmDialog();
+  const tDialog = useTranslations("confirm_dialog");
+  const ask = useAskForAccount();
+  const { confirm } = ask;
   // The script typed in the raw editor is thrown away, so it asks first (R3).
   const handleResetToVisual = useCallback(async () => {
+    const isOnScreen = watchFilters();
+    const { rawScript: asked } = useFilterStore.getState();
     const ok = await confirm({
+      at: "reset",
       title: t("reset_title"),
-      message: t("reset_warning"),
+      message: `${t("reset_warning")} ${tDialog("cannot_undo")}`,
       confirmText: t("confirm_reset"),
       variant: "destructive",
     });
-    if (!ok) return;
+    if (!ok || !isOnScreen()) return;
+    const { isOpaque: wasOpaque, rawScript: before, rules: rulesBefore, externalRequires } = useFilterStore.getState();
+    // Not the script the question was about.
+    if (before !== asked) {
+      reportSaveFailed(new FiltersChangedError());
+      return;
+    }
+    const stillThere = watchFilterReads();
     resetToVisualBuilder();
     if (client) {
       try {
         await saveFilters(client);
         toast.success(tNotifications("filters_saved"));
-      } catch {
-        toast.error(tNotifications("filters_save_failed"));
+      } catch (error) {
+        if (stillThere()) useFilterStore.setState({ isOpaque: wasOpaque, rawScript: before, rules: rulesBefore, externalRequires });
+        reportSaveFailed(error);
       }
     }
-  }, [confirm, t, resetToVisualBuilder, client, saveFilters, tNotifications]);
+  }, [confirm, t, tDialog, resetToVisualBuilder, client, saveFilters, reportSaveFailed, tNotifications]);
 
   const handleValidate = useCallback(
     async (content: string) => {
@@ -481,61 +855,25 @@ export function FilterSettings() {
     [client, validateScript]
   );
 
-  const handleDragStart = useCallback(
-    (e: React.DragEvent, index: number) => {
-      draggedIndexRef.current = index;
-      e.dataTransfer.effectAllowed = "move";
-      e.dataTransfer.setData("text/plain", String(index));
-    },
-    []
-  );
-
-  const handleDragOver = useCallback(
-    (e: React.DragEvent, index: number) => {
-      e.preventDefault();
-      e.dataTransfer.dropEffect = "move";
-      setDragOverIndex(index);
-    },
-    []
-  );
-
   // Dragging and the Move up / Move down buttons both end here.
   const moveRule = useCallback(
     async (fromIndex: number, dropIndex: number) => {
-      if (fromIndex === dropIndex || dropIndex < 0 || dropIndex >= rules.length) return;
       const previousOrder = rules.map((r) => r.id);
-      const newOrder = [...previousOrder];
-      const [moved] = newOrder.splice(fromIndex, 1);
-      newOrder.splice(dropIndex, 0, moved);
-      reorderRules(newOrder);
+      const stillThere = watchFilterReads();
+      reorderRules(moveItem(previousOrder, fromIndex, dropIndex));
 
       if (client) {
         try {
           await saveFilters(client);
-        } catch {
-          reorderRules(previousOrder);
-          toast.error(tNotifications("filters_save_failed"));
+        } catch (error) {
+          if (stillThere()) reorderRules(previousOrder);
+          reportSaveFailed(error);
         }
       }
     },
-    [rules, reorderRules, client, saveFilters, tNotifications]
+    [rules, reorderRules, client, saveFilters, reportSaveFailed]
   );
-
-  const handleDrop = useCallback(
-    async (e: React.DragEvent, dropIndex: number) => {
-      e.preventDefault();
-      setDragOverIndex(null);
-      const fromIndex = draggedIndexRef.current;
-      if (fromIndex === null) return;
-      await moveRule(fromIndex, dropIndex);
-    },
-    [moveRule]
-  );
-
-  const handleDragEnd = useCallback(() => {
-    draggedIndexRef.current = null;
-    setDragOverIndex(null);
-  }, []);
+  const reorder = useListReorder(rules.length, useCallback((from: number, to: number) => void moveRule(from, to), [moveRule]));
 
   if (!isSupported) {
     return (
@@ -573,278 +911,204 @@ export function FilterSettings() {
     );
   }
 
+  // The drag handles' column, kept for the rows without one so names line up.
+  const anyEditable = rules.some((r) => !isReadonlyRule(r));
+
   return (
     <div className="space-y-6">
-      <SettingsSection id="rules" title={t("title")} description={t("description")}>
+      <SettingsSection
+        id="rules"
+        title={t("title")}
+        description={t("description")}
+        action={!isOpaque ? (
+          <Button data-search-label={t("add_rule")} onClick={() => openEditor()} data-testid="filter-new-rule">
+            <Plus className="w-4 h-4 me-2" />
+            {t("add_rule")}
+          </Button>
+        ) : undefined}
+      >
+        {/* The whole script was written by hand: it stays a script, opened in its editor. */}
         {isOpaque && (
-          <div className="flex items-start gap-2 p-3 rounded-md bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 text-sm text-amber-700 dark:text-amber-400">
-            <AlertTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" />
-            <div className="flex-1">
-              <p>{t("opaque_warning")}</p>
-              <div className="flex gap-3 mt-2">
-                <button
-                  type="button"
-                  onClick={() => setShowSieveEditor(true)}
-                  className="text-primary hover:underline font-medium"
-                >
-                  {t("open_sieve_editor")}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleResetToVisual()}
-                  className="text-red-600 dark:text-red-400 hover:underline font-medium flex items-center gap-1"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  {t("reset_to_visual")}
-                </button>
-              </div>
+          <div className="border-y border-border" data-testid="filters-script-mode">{ask.place("reset", (
+          <div className="flex flex-col gap-3 py-3 @lg:flex-row @lg:items-start @lg:justify-between">
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-foreground">{t("script_mode_title")}</p>
+              <p className="text-sm text-muted-foreground">{t("opaque_warning")}</p>
+            </div>
+            <div className="flex flex-shrink-0 flex-wrap gap-2">
+              <Button variant="outline" onClick={openSieveEditor}>{t("open_sieve_editor")}</Button>
+              <Button variant="ghost" className="text-destructive hover:text-destructive" onClick={() => void handleResetToVisual()}>
+                {t("reset_to_visual")}
+              </Button>
             </div>
           </div>
+          ))}</div>
         )}
 
-        {/* Shown so nothing in the filters script runs out of the user's sight. */}
-        {!isOpaque && serverRules && (
-          <div
-            className="flex items-start gap-3 p-3 rounded-md border border-border"
-            data-testid="server-rules"
-          >
-            <div className="pt-0.5 text-muted-foreground" aria-hidden="true">
-              <Lock className="w-4 h-4" />
-            </div>
-            <div className="flex-1 min-w-0">
-              <p className="text-sm font-medium text-foreground">{t("server_rules")}</p>
-              <p className="text-xs text-muted-foreground">{t("server_rules_description")}</p>
-              <pre dir="ltr" className="mt-1.5 text-xs font-mono whitespace-pre-wrap break-all text-muted-foreground bg-muted rounded p-2 max-h-32 overflow-y-auto">
-                {serverRules}
-              </pre>
-            </div>
-          </div>
-        )}
-
-        {!isOpaque && vacationEnabled && (
-          <button
-            type="button"
-            onClick={() => {
-              try { localStorage.setItem('settings-active-tab', 'vacation'); } catch { /* ignore */ }
-              window.dispatchEvent(new CustomEvent('settings-tab-change', { detail: 'vacation' }));
-            }}
-            className="flex items-center gap-3 w-full p-3 rounded-md border border-green-200 dark:border-green-800 bg-green-50 dark:bg-green-900/20 hover:bg-green-100 dark:hover:bg-green-900/30 transition-colors text-start"
-          >
-            <div className="flex items-center justify-center w-8 h-8 rounded-full bg-green-100 dark:bg-green-900/40">
-              <PalmtreeIcon className="w-4 h-4 text-green-600 dark:text-green-400" />
-            </div>
-            <div className="flex-1 min-w-0">
-              <p className="text-sm font-medium text-green-700 dark:text-green-400">
-                {t("vacation_active")}
-              </p>
-              <p className="text-xs text-green-600/70 dark:text-green-400/70">
-                {t("vacation_active_description")}
-              </p>
-            </div>
-            <span className="text-xs text-green-600 dark:text-green-400 font-medium">
-              {t("vacation_configure")} &rarr;
-            </span>
-          </button>
-        )}
-
-        {!isOpaque && rules.length === 0 && !vacationEnabled && (
-          <div className="flex flex-col items-center py-8 text-muted-foreground">
-            <Filter className="w-10 h-10 mb-3 opacity-40" />
-            <p className="text-sm">{t("no_rules")}</p>
-          </div>
-        )}
+        {/* Out of office answers before the rules run, from its own page. */}
+        {!isOpaque && vacationEnabled && <VacationActiveRow />}
 
         {!isOpaque && forwardsIgnored && (
-          <p className="text-xs text-amber-600 dark:text-amber-400">
-            {t("forward_unavailable")}
-          </p>
+          <p className="text-sm text-amber-600 dark:text-amber-400">{t("forward_unavailable")}</p>
+        )}
+        {!isOpaque && tooManyForwards && (
+          <p className="text-sm text-amber-600 dark:text-amber-400">{t("forward_limit", { count: redirectLimit })}</p>
         )}
 
-        {!isOpaque && tooManyForwards && (
-          <p className="text-xs text-amber-600 dark:text-amber-400">
-            {t("forward_limit", { count: redirectLimit })}
-          </p>
+        {/* For people who write the script by hand, above the list so a long one
+            needn't be scrolled past. The script mode above has its own button. */}
+        {!isOpaque && showRawEditor && (
+          <div
+            {...rawEditor.marker}
+            data-search-label={t("raw_editor")}
+            className="flex flex-col gap-2 py-3 @lg:flex-row @lg:items-start @lg:justify-between @lg:gap-4"
+          >
+            <div className="min-w-0">
+              <p className="flex items-center gap-1.5 text-sm font-medium text-foreground">
+                {t("raw_editor")}
+                <TermInfo id="sieve" />
+              </p>
+              <p className="text-xs text-muted-foreground mt-1">{t("raw_editor_warning")}</p>
+            </div>
+            <Button variant="outline" size="sm" className="flex-shrink-0 self-start" onClick={openSieveEditor} data-testid="filter-raw-editor">
+              {t("open_sieve_editor")}
+            </Button>
+          </div>
+        )}
+
+        {!isOpaque && rules.length === 0 && shownParts.length === 0 && (
+          <p className="text-sm text-muted-foreground py-2">{t("no_rules")}</p>
         )}
 
         {!isOpaque && rules.length > 0 && (
-          <div className="space-y-1" role="list" aria-label={t("rule_list")}>
+          <ul className="border-t border-border" aria-label={t("rule_list")}>
             {rules.map((rule, index) => {
               const readonly = isReadonlyRule(rule);
-
-              if (readonly) {
-                const label = rule.originLabel || t("origin_external");
-                const tooltip = t("managed_by_tooltip", { source: label });
-                const hasStructuredSummary =
-                  rule.origin === "external" &&
-                  rule.conditions.length > 0 &&
-                  rule.actions.length > 0;
-                return (
-                  <div
-                    key={rule.id}
-                    role="listitem"
-                    className="flex items-start gap-3 p-3 rounded-md border border-border"
-                    title={tooltip}
-                  >
-                    <div className="pt-0.5 text-muted-foreground" aria-label={tooltip}>
-                      <Lock className="w-4 h-4" />
-                    </div>
-
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <p className="text-sm font-medium text-foreground truncate">
-                          {rule.name}
-                        </p>
-                        <span className="inline-flex items-baseline px-1.5 py-px rounded-sm bg-muted/60 text-muted-foreground text-[0.625rem]">
-                          {label}
-                        </span>
-                      </div>
-                      {hasStructuredSummary ? (
-                        expandedFilterView ? (
-                          <VisualRuleSummary rule={rule} />
-                        ) : (
-                          <RuleSummary rule={rule} />
-                        )
-                      ) : rule.rawBlock ? (
-                        <pre className="mt-1.5 text-xs font-mono whitespace-pre-wrap break-all text-muted-foreground bg-muted rounded p-2 max-h-32 overflow-y-auto">
-                          {rule.rawBlock.trim()}
-                        </pre>
-                      ) : null}
-                    </div>
-                  </div>
-                );
-              }
-
+              const summarised = rule.conditions.length > 0 && rule.actions.length > 0 && rule.origin !== "opaque";
+              // A rule nobody named carries the sentence the editor made of it: the summary says the same, once.
+              const unnamed = summarised && isAutomaticRuleName(rule, t);
+              const script = rule.rawBlock?.trim();
+              const app = originApp(rule);
+              const managedBy = app ? t("managed_by_tooltip", { source: app }) : undefined;
+              const open = readonly
+                ? (script ? () => setScriptView({ title: rule.name, note: managedBy, script, editable: true }) : undefined)
+                : () => openEditor(rule);
+              const body = (
+                <>
+                  {!unnamed && <span className="block text-sm font-medium text-foreground truncate"><bdi>{rule.name}</bdi></span>}
+                  {summarised
+                    ? <RuleSummary rule={rule} primary={unnamed} />
+                    : <span className="block text-sm text-muted-foreground break-words">{actionWords(scriptActions(script ?? "", included)) || t("script_rule")}</span>}
+                  {/* On a phone under the rule, where there is no room beside it. */}
+                  {readonly && <span className="block text-xs text-muted-foreground @lg:hidden">{app ?? t("made_elsewhere")}</span>}
+                </>
+              );
               return (
-                <div
+                <li
                   key={rule.id}
-                  role="listitem"
-                  draggable
-                  onDragStart={(e) => handleDragStart(e, index)}
-                  onDragOver={(e) => handleDragOver(e, index)}
-                  onDrop={(e) => handleDrop(e, index)}
-                  onDragEnd={handleDragEnd}
-                  className={`flex flex-wrap items-start gap-x-3 gap-y-1 p-3 rounded-md border transition-colors sm:flex-nowrap ${
-                    dragOverIndex === index
-                      ? "border-primary bg-primary/5"
-                      : "border-border hover:bg-muted/50"
-                  } ${!rule.enabled ? "opacity-60" : ""}`}
+                  data-testid="filter-rule"
+                  data-rule-id={rule.id}
+                  {...(readonly ? { draggable: false } : reorder.rowProps(index))}
+                  className={cn(
+                    "group flex items-center gap-3 py-3 border-b border-border transition-colors",
+                    reorder.dragOverIndex === index && "bg-primary/5",
+                  )}
                 >
-                  <div
-                    className="cursor-grab active:cursor-grabbing text-muted-foreground hover:text-foreground pt-0.5"
-                    aria-label={t("drag_to_reorder")}
-                  >
-                    <GripVertical className="w-4 h-4" />
-                  </div>
-
-                  <div className="pt-0.5">
-                    <ToggleSwitch
-                      checked={rule.enabled}
-                      onChange={() => handleToggle(rule.id)}
-                      ariaLabel={rule.name}
-                    />
-                  </div>
-
-                  {/* On a phone the name and summary get a line of their own, under the controls. */}
-                  <div
-                    className="flex-1 min-w-0 cursor-pointer max-sm:order-last max-sm:basis-full"
-                    onClick={() => {
-                      setEditingRule(rule);
-                      setShowRuleModal(true);
-                    }}
-                    role="button"
-                    tabIndex={0}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        setEditingRule(rule);
-                        setShowRuleModal(true);
-                      }
-                    }}
-                  >
-                    <p className="text-sm font-medium text-foreground truncate">
-                      {rule.name}
-                    </p>
-                    {expandedFilterView ? (
-                      <VisualRuleSummary rule={rule} />
-                    ) : (
-                      <RuleSummary rule={rule} />
-                    )}
-                  </div>
-
-                  {/* The order decides which rule runs first: also by keyboard. */}
-                  <MoveButtons
-                    index={index}
-                    count={rules.length}
-                    name={rule.name}
-                    onMove={(from, to) => void moveRule(from, to)}
-                    className="max-sm:ms-auto"
-                  />
-                  <IconButton
-                    label={t("delete_rule")}
-                    onClick={() => void handleDelete(rule.id)}
-                    className="text-muted-foreground hover:text-destructive"
-                  >
-                    <Trash2 />
-                  </IconButton>
-                </div>
+                  {readonly ? (
+                    anyEditable && <span className="w-4 flex-shrink-0 @max-lg:hidden" aria-hidden="true" />
+                  ) : (
+                    <span className="flex-shrink-0 cursor-grab active:cursor-grabbing text-muted-foreground hover:text-foreground @max-lg:hidden" title={t("drag_to_reorder")} aria-hidden="true">
+                      <GripVertical className="w-4 h-4" />
+                    </span>
+                  )}
+                  {open ? (
+                    <button
+                      type="button"
+                      onClick={open}
+                      className={cn("min-w-0 flex-1 text-start rounded-sm", !rule.enabled && !readonly && "opacity-60")}
+                    >
+                      {body}
+                    </button>
+                  ) : (
+                    <div className="min-w-0 flex-1">{body}</div>
+                  )}
+                  {readonly ? (
+                    <>
+                      <span className="flex-shrink-0 text-xs text-muted-foreground @max-lg:hidden" title={managedBy}>
+                        {app ?? t("made_elsewhere")}
+                      </span>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="flex-shrink-0"
+                        disabled={isSaving}
+                        aria-label={`${tSafety("section_remove")}: ${rule.name}`}
+                        onClick={() => void handleDelete(rule.id)}
+                      >
+                        {tSafety("section_remove")}
+                      </Button>
+                    </>
+                  ) : (
+                    <>
+                      {/* The order decides which rule runs first: also by keyboard, and by tap on a phone. */}
+                      <MoveButtons
+                        index={index}
+                        count={rules.length}
+                        name={rule.name}
+                        onMove={reorder.move}
+                        toEnds
+                        className="@lg:opacity-0 @lg:group-hover:opacity-100 @lg:group-focus-within:opacity-100"
+                      />
+                      <ToggleSwitch checked={rule.enabled} onChange={() => void handleToggle(rule.id)} ariaLabel={rule.name} />
+                    </>
+                  )}
+                </li>
               );
             })}
+          </ul>
+        )}
+
+        {shownParts.length > 0 && (
+          <div data-testid="script-parts">
+            <h3 className="pt-3 pb-2 text-sm font-medium text-foreground">{t("also_in_script")}</h3>
+            <ul className="border-t border-border" aria-label={t("also_in_script")}>
+              {shownParts.map((part) => {
+                const marked = t("marked_as", { name: isolated(part.name) });
+                return (
+                  <li key={part.key} className="flex items-center gap-3 py-3 border-b border-border" data-testid="script-part" data-part={part.key}>
+                    <button
+                      type="button"
+                      className="min-w-0 flex-1 text-start rounded-sm"
+                      title={t("show_script")}
+                      onClick={() => setScriptView({ title: marked, script: part.script, editable: false })}
+                    >
+                      <span className="block text-sm text-foreground break-words">{actionWords(part.actions) || t("script_rule")}</span>
+                      <span className="block text-xs text-muted-foreground break-words">{marked}</span>
+                    </button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="flex-shrink-0"
+                      disabled={isSaving}
+                      aria-label={`${tSafety("section_remove")}: ${part.name}`}
+                      onClick={part.remove}
+                    >
+                      {tSafety("section_remove")}
+                    </Button>
+                  </li>
+                );
+              })}
+            </ul>
           </div>
         )}
+
+        {isSaving && (
+          <p className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
+            <Loader2 className="w-4 h-4 animate-spin" />
+            {t("saving")}
+          </p>
+        )}
       </SettingsSection>
-
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          {!isOpaque && (
-            <Button
-              variant="outline"
-              size="sm"
-              data-search-label={t("add_rule")}
-              onClick={() => {
-                setEditingRule(undefined);
-                setShowRuleModal(true);
-              }}
-            >
-              <Plus className="w-4 h-4 me-1" />
-              {t("add_rule")}
-            </Button>
-          )}
-          {(showRawEditor || isOpaque) && (
-            <>
-              <Button
-                variant="outline"
-                size="sm"
-                {...rawEditor.marker}
-                data-search-label={t("raw_editor")}
-                onClick={() => setShowSieveEditor(true)}
-              >
-                <Code className="w-4 h-4 me-1" />
-                {t("raw_editor")}
-              </Button>
-              <TermInfo id="sieve" />
-            </>
-          )}
-        </div>
-
-        <div className="flex items-center gap-3">
-          {isSaving && (
-            <div className="flex items-center gap-2 text-sm text-muted-foreground">
-              <Loader2 className="w-4 h-4 animate-spin" />
-              {t("saving")}
-            </div>
-          )}
-          {!isOpaque && rules.length > 0 && (
-            <div className="flex items-center gap-2">
-              <span className="text-xs text-muted-foreground">{t("show_rule_details")}</span>
-              <ToggleSwitch
-                checked={expandedFilterView}
-                onChange={(v) => updateSetting("expandedFilterView", v)}
-                ariaLabel={t("show_rule_details")}
-              />
-            </div>
-          )}
-        </div>
-      </div>
 
       {showRuleModal && (
         <RuleEditor
@@ -852,8 +1116,7 @@ export function FilterSettings() {
           previewMatches={inboxOffer ? (r, o) => previewRule(inboxOffer.target, r, { ...o, folderId: inboxOffer.inbox.id }) : undefined}
           onDelete={editingRule ? () => {
             const id = editingRule.id;
-            setShowRuleModal(false);
-            setEditingRule(undefined);
+            closeEditor();
             void handleDelete(id);
           } : undefined}
           mailboxes={mailboxes}
@@ -865,22 +1128,32 @@ export function FilterSettings() {
           offerApplyToExisting={!!inboxOffer}
           applyExistingFolder={inboxOffer?.folder}
           onSave={handleSaveRule}
-          onClose={() => {
-            setShowRuleModal(false);
-            setEditingRule(undefined);
-          }}
+          onClose={closeEditor}
+        />
+      )}
+
+      {scriptView && (
+        <ScriptView
+          title={scriptView.title}
+          note={scriptView.note}
+          script={scriptView.script}
+          included={includedScripts(scriptView.script, included)}
+          onEdit={scriptView.editable ? () => { setScriptView(null); openSieveEditor(); } : undefined}
+          onClose={() => setScriptView(null)}
         />
       )}
 
       {showSieveEditor && (
         <SieveEditorModal
           content={rawScript}
+          conflict={sieveConflict}
+          onCurrentShown={() => { if (sieveConflict) dialogScript.current = sieveConflict.script; }}
           onSave={handleSaveSieve}
-          onClose={() => setShowSieveEditor(false)}
+          onClose={closeSieveEditor}
           onValidate={handleValidate}
         />
       )}
-      <ConfirmDialog {...confirmProps} />
+      {ask.fallback}
     </div>
   );
 }

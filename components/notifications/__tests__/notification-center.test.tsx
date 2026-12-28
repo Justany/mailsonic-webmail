@@ -84,6 +84,18 @@ describe('notification bell', () => {
     expect(items[1]).toHaveTextContent('level_error');
   });
 
+  it('an entry has a right-click menu, which leaves the panel open', () => {
+    act(() => { add({ level: 'info', title: 'First', body: '' }); add({ level: 'info', title: 'Second', body: '' }); });
+    render(<NavigationRail collapsed />);
+    fireEvent.click(bell());
+    fireEvent.contextMenu(screen.getByText('First'), { clientX: 5, clientY: 5 });
+    const dismiss = screen.getByRole('menuitem', { name: 'dismiss' });
+    fireEvent.mouseDown(dismiss);
+    fireEvent.click(dismiss);
+    expect(screen.queryByText('First')).toBeNull();
+    expect(screen.getByText('Second')).toBeInTheDocument();
+  });
+
   it('tells the plugin when its entry is clicked, with the tag, and marks it read', async () => {
     act(() => add({ level: 'info', title: '3 new posts', body: '', pluginId: 'rss', pluginName: 'RSS Reader', tag: 'feed:hn' }));
     render(<NavigationRail collapsed />);
@@ -227,6 +239,15 @@ describe('notification panel and the keyboard', () => {
     render(<NavigationRail collapsed />);
     fireEvent.click(bell());
     expect(screen.getByRole('button', { name: 'mark_all_read' })).toHaveFocus();
+  });
+
+  it('shows no mark-read or clear actions while the list is empty', () => {
+    render(<NavigationRail collapsed />);
+    fireEvent.click(bell());
+    const panel = screen.getByRole('dialog', { name: 'title' });
+    expect(within(panel).queryByRole('button', { name: 'mark_all_read' })).toBeNull();
+    expect(within(panel).queryByRole('button', { name: 'clear' })).toBeNull();
+    expect(within(panel).getByText('empty')).toBeInTheDocument();
   });
 
   it('focuses the panel itself when it has nothing to act on', () => {

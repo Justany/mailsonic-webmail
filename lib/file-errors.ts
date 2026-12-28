@@ -1,5 +1,6 @@
-import { jmapError, jmapErrorProperties, jmapErrorType, type JmapError } from '@/lib/jmap/jmap-error';
-import { uploadRateLimit } from '@/lib/jmap/upload-errors';
+import { jmapError, jmapErrorProperties, jmapErrorType, type JmapError } from '@/lib/jmap/core/errors';
+import { uploadRateLimit } from '@/lib/jmap/core/upload-errors';
+import { errorMessage } from '@/lib/error-message';
 
 /**
  * Why a FileNode write failed, from the SetError the JMAP client threw
@@ -24,7 +25,7 @@ type PartialCopyError = JmapError & { partialCopy?: boolean };
  * type of `cause`, which say why the copy stopped.
  */
 export function partialCopyError(cause: unknown): Error {
-  const message = cause instanceof Error ? cause.message : String(cause);
+  const message = errorMessage(cause);
   const error: PartialCopyError = jmapError(message, {
     type: jmapErrorType(cause),
     properties: jmapErrorProperties(cause),
@@ -36,6 +37,20 @@ export function partialCopyError(cause: unknown): Error {
 /** Whether a failed copy left part of itself in place (see partialCopyError). */
 export function isPartialCopy(error: unknown): boolean {
   return (error as PartialCopyError | null | undefined)?.partialCopy === true;
+}
+
+// Which of several items an error is about (see aboutItem).
+const itemOf = new WeakMap<object, string>();
+
+/** `error`, noted to be about the item called `name`, one of several an action took. */
+export function aboutItem(error: unknown, name: string): unknown {
+  if (typeof error === 'object' && error !== null) itemOf.set(error, name);
+  return error;
+}
+
+/** The item a failed action on several stopped at, if that is known (see aboutItem). */
+export function failedItem(error: unknown): string | undefined {
+  return typeof error === 'object' && error !== null ? itemOf.get(error) : undefined;
 }
 
 export function fileErrorKind(error: unknown): FileErrorKind | null {

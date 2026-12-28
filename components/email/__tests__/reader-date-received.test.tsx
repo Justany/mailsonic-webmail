@@ -1,7 +1,7 @@
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import type { Email, Mailbox } from '@/lib/jmap/types';
-import { formatDateTime } from '@/lib/utils';
+import { formatDateTime } from '@/lib/date-format';
 import { useSettingsStore } from '@/stores/settings-store';
 import { buildMessagePrintFields } from '../message-print-fields';
 
@@ -50,7 +50,7 @@ describe('the date the reader shows (#1699)', () => {
 
   it('is when the mail arrived on a printout', () => {
     const fields = buildMessagePrintFields({
-      email, html: '', isHtml: false, attachments: [], timeFormat: '24h', noSubject: '', unknownSender: '',
+      email, html: '', isHtml: false, attachments: [], timeFormat: '24h', noSubject: '', unknownSender: '', partlySigned: '',
     });
     expect(fields.date).toBe(formatDateTime(RECEIVED, '24h', { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' }));
   });

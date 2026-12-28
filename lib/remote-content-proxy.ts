@@ -1,16 +1,19 @@
+import { base64UrlToBytes, bytesToBase64Url } from '@/lib/base64url';
+import { browserUrlInput } from '@/lib/browser-url';
 /**
  * Remote content through this server (#1021).
  *
  * With the admin policy's `remoteContentProxyEnabled` gate on, a message's
  * remote pictures load from /api/remote-content/<token> on the webmail's own
  * origin instead of from the sender's servers, so the sender sees this
- * server, not the reader's address, browser or the moment each reader opens
- * the mail. Whether remote content loads at all is still the user's choice
+ * server, not the reader's address or browser. The picture is fetched when the
+ * reader's browser asks for it, so the sender still sees that a mail was
+ * opened, and when. Whether remote content loads at all is still the user's choice
  * (Settings > Privacy, the "load" button, trusted senders); the gate only
  * changes where it is fetched from.
  *
- * Shared by the sanitizer (lib/email-sanitization.ts), the viewers and the
- * route (app/api/remote-content/[token]/route.ts), so it has no imports.
+ * Shared by the sanitizer (lib/email-external-resources.ts), the viewers and the
+ * route (app/api/remote-content/[token]/route.ts), so it imports no server code.
  */
 
 /** The route's path below the base path, with the trailing slash the token follows. */
@@ -19,19 +22,10 @@ export const REMOTE_CONTENT_PATH = '/api/remote-content/';
 /** Longest remote address the route takes. Longer ones stay unloaded. */
 export const MAX_REMOTE_URL_LENGTH = 4096;
 
-function toBase64Url(bytes: Uint8Array): string {
-  let binary = '';
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
 function fromBase64Url(token: string): Uint8Array | null {
   if (!/^[A-Za-z0-9_-]+$/.test(token)) return null;
   try {
-    const binary = atob(token.replace(/-/g, '+').replace(/_/g, '/'));
-    const out = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
-    return out;
+    return base64UrlToBytes(token);
   } catch {
     return null;
   }
@@ -39,14 +33,13 @@ function fromBase64Url(token: string): Uint8Array | null {
 
 /**
  * The absolute http(s) address a resource reference in a message stands for,
- * the way a browser reads it: C0 controls and spaces dropped, `\` as `/`,
- * `//host` as https. Null for anything else (data:, cid:, relative paths) or
+ * the way a browser reads it: blanks at the ends and line breaks dropped, a
+ * space inside as `%20`, `\` as `/`, `//host` as https. Null for anything else (data:, cid:, relative paths) or
  * an address too long to carry.
  */
 export function normalizeRemoteUrl(value: string | null | undefined): string | null {
   if (!value) return null;
-  // eslint-disable-next-line no-control-regex
-  let raw = value.replace(/[\u0000-\u0020]+/g, '').replace(/\\/g, '/');
+  let raw = browserUrlInput(value).replace(/\\/g, '/');
   if (raw.startsWith('//')) raw = `https:${raw}`;
   if (!/^https?:/i.test(raw)) return null;
   let url: URL;
@@ -64,7 +57,7 @@ export function normalizeRemoteUrl(value: string | null | undefined): string | n
 
 /** The route token for a remote address: its UTF-8 bytes, URL-safe base64 without padding. */
 export function encodeRemoteUrl(url: string): string {
-  return toBase64Url(new TextEncoder().encode(url));
+  return bytesToBase64Url(new TextEncoder().encode(url));
 }
 
 /** The remote address a token carries, or null when it isn't one the route fetches. */

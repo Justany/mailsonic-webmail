@@ -12,11 +12,6 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), prefetch: vi.fn() }),
   usePathname: () => '/login',
 }));
-vi.mock('@/i18n/navigation', () => ({
-  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), prefetch: vi.fn() }),
-  usePathname: () => '/login',
-  Link: ({ children }: { children: React.ReactNode }) => children,
-}));
 vi.mock('@/hooks/use-config', () => ({
   useConfig: () => ({
     appName: 'Webmail',
@@ -59,5 +54,16 @@ describe('a server that is only an extra account', () => {
     search.value = 'mode=add-account';
     render(<LoginPage />);
     expect(await options()).toEqual(['main', 'work', 'extern']);
+  }, 30_000);
+});
+
+describe('the add account page', () => {
+  it('shows its heading without a subtitle that repeats it', async () => {
+    search.value = 'mode=add-account';
+    render(<LoginPage />);
+    await options();
+    const heading = document.querySelector('h1');
+    expect(heading).not.toBeNull();
+    expect(heading!.nextElementSibling).toBeNull();
   }, 30_000);
 });

@@ -4,10 +4,12 @@ import {
   isPublicHttpUrl,
   type PublicFetchResponse,
 } from '@/lib/security/url-guard';
+import { reportedAddress } from '@/lib/auth/account-address';
 import { forwardedClientHeaders } from '@/lib/auth/client-address';
 import { observeUpstream } from '@/lib/metrics/upstream';
-import { desktopRedirectRefused } from '@/lib/desktop/server-redirect';
 import { serverSideJmapUrl } from '@/lib/stalwart/internal-url';
+import { rebaseApiUrl, sessionRedirectAllowed } from '@/lib/stalwart/jmap-api';
+import { readJsonCapped, sessionDocumentMaxBytes } from '@/lib/security/capped-body';
 
 const VERIFY_TIMEOUT_MS = 10000;
 const MAX_REDIRECTS = 3;
@@ -189,8 +191,9 @@ export async function verifyJmapAuth(
   return normalizedServerUrl;
 }
 
+/** Upper and lower case aside, character for character: a locale comparison skips invisible characters and takes full-width letters for plain ones. */
 function usernamesEqual(a: string, b: string): boolean {
-  return a.localeCompare(b, undefined, { sensitivity: 'accent' }) === 0;
+  return a.toLowerCase() === b.toLowerCase();
 }
 
 /**
@@ -248,6 +251,12 @@ export interface ResolvedJmapIdentity {
    * keyed per user (synced settings) must key on this, not on the claim.
    */
   accountName: string;
+  /**
+   * The account's address as the server reports it, whatever name or alias
+   * was typed; empty when it reports none with a domain (reportedAddress).
+   * The organisation's domain rules follow this one.
+   */
+  address: string;
 }
 
 export interface JmapSessionIdentity {
@@ -259,6 +268,8 @@ export interface JmapSessionIdentity {
    * accounts are left out.
    */
   addresses: string[];
+  /** The account's address as the session reports it, empty when it has none with a domain (reportedAddress). */
+  address: string;
 }
 
 /**
@@ -282,6 +293,7 @@ export async function fetchJmapSessionIdentity(
   return {
     serverUrl: normalizedServerUrl,
     addresses: [...addresses].map((a) => a.trim().toLowerCase()).filter(Boolean),
+    address: reportedAddress(session),
   };
 }
 
@@ -302,34 +314,24 @@ export async function resolveJmapIdentity(
   }
 
   const { serverUrl: normalizedServerUrl, session } = await fetchVerifiedSession(serverUrl, authHeader, options);
+  const address = reportedAddress(session);
   if (isBasic) {
     // The server just accepted exactly this user:password, and a bare name
     // resolves to one account on it.
-    return { serverUrl: normalizedServerUrl, accountName: claimedUsername };
+    return { serverUrl: normalizedServerUrl, accountName: claimedUsername, address };
   }
 
   if (usernameMatchesSession(claimedUsername, session.username)) {
     const bareClaim = !claimedUsername.includes('@') && session.username!.includes('@');
-    return { serverUrl: normalizedServerUrl, accountName: bareClaim ? session.username! : claimedUsername };
+    return { serverUrl: normalizedServerUrl, accountName: bareClaim ? session.username! : claimedUsername, address };
   }
 
   const identityEmails = await fetchIdentityEmails(normalizedServerUrl, authHeader, session, options);
   if (identityEmails.some((email) => usernamesEqual(email, claimedUsername))) {
-    return { serverUrl: normalizedServerUrl, accountName: claimedUsername };
+    return { serverUrl: normalizedServerUrl, accountName: claimedUsername, address };
   }
 
   throw new JmapAuthVerificationError('Username does not match credentials', 403);
-}
-
-/**
- * Rebase the session's advertised `apiUrl` onto the origin we verified
- * against: the advertised public hostname may not resolve from this process
- * (mirrors `rebaseApiUrl` in `@/lib/stalwart/jmap-api`).
- */
-function rebaseApiUrl(apiUrl: string, normalizedServerUrl: string): string {
-  const base = new URL(normalizedServerUrl);
-  const api = new URL(apiUrl, `${normalizedServerUrl}/`);
-  return new URL(api.pathname + api.search, base.origin).toString();
 }
 
 async function fetchIdentityEmails(
@@ -341,12 +343,10 @@ async function fetchIdentityEmails(
   const accountId = session.primaryAccounts?.['urn:ietf:params:jmap:mail'];
   if (typeof accountId !== 'string' || !accountId) return [];
 
-  let apiUrl: string;
-  try {
-    apiUrl = rebaseApiUrl(session.apiUrl, normalizedServerUrl);
-  } catch {
-    throw new JmapAuthVerificationError('Invalid JMAP session response', 502);
-  }
+  // Onto the origin we verified against: the advertised public hostname may
+  // not resolve from this process.
+  const apiUrl = rebaseApiUrl(session, normalizedServerUrl);
+  if (!apiUrl) throw new JmapAuthVerificationError('Invalid JMAP session response', 502);
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), VERIFY_TIMEOUT_MS);
@@ -387,7 +387,7 @@ async function fetchIdentityEmails(
         response.status,
       );
     }
-    const body = await response.json().catch(() => null) as { methodResponses?: unknown } | null;
+    const body = await readJsonCapped(response, sessionDocumentMaxBytes(options.trusted === true)).catch(() => null) as { methodResponses?: unknown } | null;
     const responses = Array.isArray(body?.methodResponses) ? body.methodResponses : null;
     if (!responses) {
       throw new JmapAuthVerificationError('Invalid JMAP response', 502);
@@ -468,11 +468,11 @@ async function fetchVerifiedSession(
         if (!location) {
           throw new JmapAuthVerificationError('Failed to verify JMAP session', 502);
         }
-        const next = new URL(location, currentUrl).toString();
-        if (desktopRedirectRefused(currentUrl, next, options.trusted === true)) {
+        const next = new URL(location, currentUrl);
+        if (!sessionRedirectAllowed(new URL(currentUrl), next, options.trusted === true)) {
           throw new JmapAuthVerificationError('The mail server redirected to a server that has not been approved', 502);
         }
-        currentUrl = next;
+        currentUrl = next.toString();
         continue;
       }
       break;
@@ -496,7 +496,7 @@ async function fetchVerifiedSession(
       );
     }
 
-    const session = await response.json().catch(() => null) as
+    const session = await readJsonCapped(response, sessionDocumentMaxBytes(options.trusted === true)).catch(() => null) as
       { apiUrl?: unknown; accounts?: unknown; username?: unknown; primaryAccounts?: unknown } | null;
     if (!session || typeof session.apiUrl !== 'string' || typeof session.accounts !== 'object' || session.accounts === null) {
       throw new JmapAuthVerificationError('Invalid JMAP session response', 502);

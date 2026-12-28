@@ -2,7 +2,7 @@
  * Dark mode for HTML email bodies rendered in a viewer iframe.
  */
 
-import createEmailDarkModeEngine, { type Rgba } from './email-dark-mode-engine';
+import createEmailDarkModeEngine, { type EmailDarkModeEngineOptions, type Rgba } from './email-dark-mode-engine';
 
 export type { Rgba };
 
@@ -33,7 +33,7 @@ const NEVER = '(max-width: 0.001px)';
  */
 export function resolveColorSchemeMedia(html: string, isDark: boolean): string {
   if (!/prefers-color-scheme/i.test(html)) return html;
-  return html.replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi, (_m, open: string, css: string, close: string) =>
+  return html.replace(/(<style(?=[\t\n\f\r />])[^>]*>)([\s\S]*?)(<\/style(?=[\t\n\f\r />]))/gi, (_m, open: string, css: string, close: string) =>
     open + css.replace(/\(\s*prefers-color-scheme\s*:\s*(dark|light)\s*\)/gi, (_q, scheme: string) =>
       (scheme.toLowerCase() === 'dark') === isDark ? ALWAYS : NEVER) + close);
 }
@@ -46,12 +46,16 @@ const DARK_LINK = '#8ab4f8';
 export const DARK_PENDING_CLASS = 'bulwark-dark-pending';
 
 /**
- * Stylesheet for the srcdoc head in dark mode.
+ * Stylesheet for the srcdoc head in dark mode. Until the pass has run, neither
+ * the root nor the body paints a background: a body background (a mail's
+ * `body { background: #fff }`) would otherwise fill the whole frame, since the
+ * root has none, and flash white before the pass darkens it. The pass takes
+ * the class off before it reads the mail's colours.
  */
 export function emailDarkModeCss(): string {
   return `
       @keyframes bulwark-dark-reveal { to { visibility: visible; } }
-      html.${DARK_PENDING_CLASS} { background-color: transparent !important; }
+      html.${DARK_PENDING_CLASS}, html.${DARK_PENDING_CLASS} body { background: transparent !important; }
       html.${DARK_PENDING_CLASS} body { color: ${DARK_TEXT}; visibility: hidden; animation: bulwark-dark-reveal 0s 1.5s forwards; }
       html.${DARK_PENDING_CLASS} a { color: ${DARK_LINK}; }
     `;
@@ -71,26 +75,11 @@ export const {
   flipFilterMatrix,
 } = engine;
 
-export interface EmailDarkModeOptions {
-  /**
-   * The user allowed remote content for this message. Only then may a remote
-   * image be fetched a second time (with CORS) to look at its pixels.
-   */
-  remoteContentAllowed?: boolean;
-  canvas?: Rgba;
-  /**
-   * The mail's own dark styles are switched on (resolveColorSchemeMedia). The
-   * dark fills right on its page are then its dark page, and stay one colour
-   * with the dark tables inside them.
-   */
-  ownDarkStyles?: boolean;
-}
-
 /**
  * Converts a rendered email document to dark colours in place. Call once,
  * after the document has parsed (styles applied).
  */
-export function applyEmailDarkMode(doc: Document, options: EmailDarkModeOptions = {}): void {
+export function applyEmailDarkMode(doc: Document, options: EmailDarkModeEngineOptions = {}): void {
   void engine.apply(doc, options);
   copyAsSent(doc);
 }

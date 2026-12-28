@@ -1,13 +1,13 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
-import { EventModal, savedStatusFields } from '../event-modal';
+import { EventModal } from '../event-modal';
+import { savedStatusFields } from '@/lib/calendar-event-form-values';
 import type { Calendar, CalendarEvent } from '@/lib/jmap/types';
+import { openMoreOptions, savedData } from './helpers/event-editor';
 
 // Status (confirmed / tentative / cancelled) in the event editor, #1909.
 // Only the organizer sets it: an invitation the user received keeps the
 // organizer's status.
-
-vi.mock('../participant-availability', () => ({ ParticipantAvailability: () => null }));
 
 const rights = {
   mayReadFreeBusy: true, mayReadItems: true, mayWriteAll: true, mayWriteOwn: true,
@@ -35,13 +35,7 @@ const invitation = {
   status: 'tentative',
 } as unknown as CalendarEvent;
 
-const select = (key: string) => document.querySelector(`select[id$="${key}"]`) as HTMLSelectElement | null;
-
-async function savedData(onSave: ReturnType<typeof vi.fn>): Promise<Partial<CalendarEvent>> {
-  fireEvent.click(screen.getByText('form.save'));
-  await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
-  return onSave.mock.calls[0][0];
-}
+const select = (key: string) => (openMoreOptions(), document.querySelector(`select[id$="${key}"]`) as HTMLSelectElement | null);
 
 describe('savedStatusFields status', () => {
   it('saves a new event with the status picked, confirmed by default', () => {

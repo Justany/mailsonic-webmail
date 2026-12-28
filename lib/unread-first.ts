@@ -1,5 +1,5 @@
 import type { Email } from '@/lib/jmap/types';
-import type { InterfaceLayout, MvInboxType } from '@/stores/settings-store';
+import type { InterfaceLayout, MvInboxType } from '@/stores/settings-state';
 import { threadKeyFor } from '@/lib/thread-utils';
 import { compareEmails } from '@/lib/message-list-order';
 
@@ -71,13 +71,16 @@ export interface UnreadFirstView {
   mailboxRole?: string | null;
   /** A search, tag, unified or cross view shows something else than the folder. */
   otherView: boolean;
+  /** Simple mode's paged list has no section headings: it lists the whole inbox by date. */
+  pagedList: boolean;
 }
 
 export function isUnreadFirstView(view: UnreadFirstView): boolean {
   return view.interfaceLayout === 'mountain-view'
     && view.mvInboxType === 'unread-first'
     && view.mailboxRole === 'inbox'
-    && !view.otherView;
+    && !view.otherView
+    && !view.pagedList;
 }
 
 /** Two filter fragments ANDed; either may be missing. */

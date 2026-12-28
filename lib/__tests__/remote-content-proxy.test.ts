@@ -27,6 +27,11 @@ describe('the route address', () => {
     expect(normalizeRemoteUrl('//t.example/a.png')).toBe('https://t.example/a.png');
     expect(normalizeRemoteUrl(' ht\ttps://t.example/a.png#x')).toBe('https://t.example/a.png');
     expect(normalizeRemoteUrl('https:\\\\t.example\\a.png')).toBe('https://t.example/a.png');
+    for (const src of ['https://cdn.example/my logo.png', ' https://cdn.example/a%20b c.png?q=x y ', 'https://cdn.example/a\n b.png']) {
+      expect(normalizeRemoteUrl(src)).toBe(new URL(src).href);
+    }
+    // A space in the scheme leaves the browser with a path on the page's own address.
+    expect(normalizeRemoteUrl('h ttps://t.example/a.png')).toBeNull();
   });
 
   it.each([
@@ -69,6 +74,13 @@ describe('sanitizeEmailBodyForIframe with a proxy', () => {
     expect(doc.getElementById('e')!.getAttribute('style')).toContain(`url("${via('https://t.example/e.png')}")`);
     expect(doc.getElementById('e')!.getAttribute('style')).toContain('color: red');
     expect(doc.getElementById('f')!.getAttribute('poster')).toBe(via('https://t.example/f.jpg'));
+  });
+
+  it('proxies a srcset candidate whole when its address holds a comma', () => {
+    // The HTML rules end a candidate's address at white space, not at a comma.
+    const { doc } = body('<img id="a" srcset="https://cdn.example.com/a.png?w=1,2 1x, https://cdn.example.com/b.png 2x">');
+    expect(doc.getElementById('a')!.getAttribute('srcset'))
+      .toBe(`${via('https://cdn.example.com/a.png?w=1,2')} 1x, ${via('https://cdn.example.com/b.png')} 2x`);
   });
 
   it('finds escaped urls in styles and rewrites <style> blocks, dropping @import', () => {
@@ -131,5 +143,19 @@ describe('emailIframeCsp with a proxy', () => {
 
   it('ignores a proxy value that is not a folder address', () => {
     expect(directive(emailIframeCsp(false, [], "https://x/; script-src *"), 'img-src')).toBe('data: blob: http: https:');
+  });
+});
+
+describe('addresses the proxy reads in a style', () => {
+  it('reads an escaped space at the end of an unquoted address as white space the URL parser trims', () => {
+    const style = (html: string) => body(html).doc.querySelector('p')?.getAttribute('style');
+    expect(style(String.raw`<p style="background:url(https://t.example/a\20 )">x</p>`)).toBe(`background:url("${via('https://t.example/a')}")`);
+  });
+
+  it('takes a string cut short by a bracket out whole, so its tail stays out of the sheet', () => {
+    const { doc } = body(`<style>.a{background:url("https://t.example/x');color:red}</style><p class="a">x</p>`);
+    const sheet = doc.querySelector('style')?.textContent ?? '';
+    expect(sheet).not.toContain('color:red');
+    expect(sheet).not.toContain('t.example');
   });
 });

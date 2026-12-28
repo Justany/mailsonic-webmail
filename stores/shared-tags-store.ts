@@ -18,9 +18,9 @@
  *   account is a group (asked again later; never guessed, since members
  *   write here). The user's own tags show meanwhile.
  * - `personal`: not a group principal (a mailbox a person shared).
- * - `unsupported`: a group, but the server advertises no metadata (0.16).
- * - `unavailable`: a group whose metadata couldn't be read yet (the 1.0
- *   test build drops the request). Read again after the client's pause.
+ * - `unsupported`: a group, but the server advertises no metadata.
+ * - `unavailable`: a group whose metadata couldn't be read yet. Read again
+ *   after the client's pause.
  * - `ready`: the shared definitions. A later failed read keeps them.
  */
 
@@ -39,7 +39,8 @@ import {
   type StoredSharedTags,
 } from '@/lib/shared-tags';
 import { subscribePushStateChanges } from '@/lib/push-events';
-import type { KeywordDefinition } from '@/stores/settings-store';
+import { registerAccountStore } from '@/lib/account-state-manager';
+import type { KeywordDefinition } from '@/stores/settings-keywords';
 
 export type SharedTagsStatus = 'loading' | 'personal' | 'unsupported' | 'unavailable' | 'ready';
 
@@ -93,6 +94,8 @@ export function sharedTagsKey(loginId: string, accountId: string): string {
 
 const clients = new Map<string, SharedTagsClient>();
 const inflight = new Map<string, Promise<void>>();
+/** The last request for the definitions of each account, read or write (inTurn). */
+const turns = new Map<string, Promise<unknown>>();
 const accountIds = new Map<string, string>();
 const groupConfirmed = new Set<string>();
 const ownStates = new Map<string, Set<string>>();
@@ -114,6 +117,17 @@ function setEntry(key: string, patch: Partial<SharedTagsEntry>): void {
     if (next.stored) next.tags = sharedDefinitions(applySharedTagChanges(next.stored, next.pending));
     return { entries: { ...state.entries, [key]: next } };
   });
+}
+
+/**
+ * Runs `task` once the ones before it for the same account are done. Each
+ * goes from the stored tags it finds to the ones it leaves: two at a time
+ * undid each other on screen.
+ */
+function inTurn<T>(key: string, task: () => Promise<T>): Promise<T> {
+  const run = (turns.get(key) ?? Promise.resolve()).then(task);
+  turns.set(key, run.catch(() => {}));
+  return run;
 }
 
 /** Whether the client's metadata pause is over for the account. */
@@ -175,21 +189,26 @@ async function read(key: string, client: SharedTagsClient, accountId: string): P
     ? client.advertisesBulwarkMetadata(accountId)
     : mayAskMetadata(client, accountId);
   if (!advertised || typeof client.getBulwarkMetadata !== 'function') {
-    // 0.16: no request at all.
+    // No metadata on the server: no request at all.
     setEntry(key, { status: 'unsupported', loadedAt: Date.now() });
     return;
   }
 
   // getBulwarkMetadata sends its request on its own and answers null on any
   // failure, a dropped connection included; it then pauses the account.
-  const metadata = mayAskMetadata(client, accountId) ? await client.getBulwarkMetadata(accountId) : null;
-  if (clients.get(key) !== client) return;
-  if (!metadata) {
-    // A failed read keeps the last good tags.
-    setEntry(key, { status: entryOf(key)?.status === 'ready' ? 'ready' : 'unavailable', readFailedAt: Date.now() });
-    return;
-  }
-  setEntry(key, { status: 'ready', stored: readSharedTags(metadata[SHARED_TAGS_KEY]), loadedAt: Date.now(), readFailedAt: null });
+  const isRead = await inTurn(key, async () => {
+    if (clients.get(key) !== client) return false;
+    const metadata = mayAskMetadata(client, accountId) ? await client.getBulwarkMetadata!(accountId) : null;
+    if (clients.get(key) !== client) return false;
+    if (!metadata) {
+      // A failed read keeps the last good tags.
+      setEntry(key, { status: entryOf(key)?.status === 'ready' ? 'ready' : 'unavailable', readFailedAt: Date.now() });
+      return false;
+    }
+    setEntry(key, { status: 'ready', stored: readSharedTags(metadata[SHARED_TAGS_KEY]), loadedAt: Date.now(), readFailedAt: null });
+    return true;
+  });
+  if (!isRead) return;
 
   if ((entryOf(key)?.pending ?? []).length > 0) {
     await writeChanges(key, accountId, client, []).catch(() => {});
@@ -279,7 +298,11 @@ export function loadSharedTags(
 }
 
 /** Sends the pending changes plus `changes`; the stored tags follow. */
-async function writeChanges(
+function writeChanges(key: string, accountId: string, client: SharedTagsClient, changes: SharedTagChange[]): Promise<void> {
+  return inTurn(key, () => sendChanges(key, accountId, client, changes));
+}
+
+async function sendChanges(
   key: string,
   accountId: string,
   client: SharedTagsClient,
@@ -287,6 +310,7 @@ async function writeChanges(
 ): Promise<void> {
   const entry = entryOf(key);
   const all = [...(entry?.pending ?? []), ...changes];
+  if (all.length === 0) return;
   let stored = entry?.stored ?? EMPTY_SHARED_TAGS;
   // Throws MetadataTooLargeError before anything is sent; nothing is kept then.
   planSharedTagsSave(stored, all);
@@ -344,10 +368,28 @@ export async function saveSharedTags(
   await writeChanges(key, accountId, client, changes);
 }
 
+/** A login that is gone: its tags leave the lists, and nothing asks for them again. */
+function forgetLogin(login: string): void {
+  const keys = [...clients.keys()].filter((key) => key.startsWith(sharedTagsKey(login, '')));
+  if (keys.length === 0) return;
+  for (const key of keys) {
+    clearTimeout(pushTimers.get(key));
+    clearTimeout(retryTimers.get(key)?.timer);
+    for (const kept of [clients, inflight, turns, accountIds, groupConfirmed, ownStates, pushTimers, retryTimers]) kept.delete(key);
+  }
+  useSharedTagsStore.setState((state) => ({
+    entries: Object.fromEntries(Object.entries(state.entries).filter(([key]) => !keys.includes(key))),
+  }));
+}
+
+// Kept by login, so a switch leaves them.
+registerAccountStore('sharedTags', { clear: () => {}, forgetLogin });
+
 /** For tests: forget every account. */
 export function resetSharedTags(): void {
   clients.clear();
   inflight.clear();
+  turns.clear();
   accountIds.clear();
   groupConfirmed.clear();
   ownStates.clear();

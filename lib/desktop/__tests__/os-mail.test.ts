@@ -50,6 +50,7 @@ function fakeClient(mail: Record<string, Email>, changes: { created: string[]; n
   const queue = [...changes];
   return {
     getAccountId: () => 'acc',
+    hasClientFeature: (feature: string) => feature === 'emailChanges',
     getAllMailboxes: vi.fn(async () => MAILBOXES),
     getEmails: vi.fn(async () => ({ emails: [], hasMore: false, total: 0, state: 'seeded' })),
     getEmailChanges: vi.fn(async (since: string) => {
@@ -247,6 +248,13 @@ describe('what the notification says', () => {
       emailId: 'a',
       threadId: 't-a',
     });
+  });
+
+  it('names the sender and the subject as the app shows them: no other address, nothing that turns text around', async () => {
+    const { buildMailNotification } = await import('../mail-notifications');
+    const mail = one('a', { from: [{ name: 'Bank <service@bank.example>', email: 'x7@mailer.example' }], subject: 'Invoice \u202egpj.exe' });
+    expect(await buildMailNotification([mail], labels)).toMatchObject({ title: 'Bank', body: 'Invoice gpj.exe' });
+    expect((await buildMailNotification([mail, mail], labels)).body).toBe('Bank: Invoice gpj.exe');
   });
 
   it('a sign-in mail gets a button that copies its code, first; with codes off in Settings, none', async () => {

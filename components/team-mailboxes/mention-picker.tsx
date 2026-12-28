@@ -3,7 +3,7 @@
 import { useCallback, useId, useMemo, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { Avatar } from '@/components/ui/avatar';
-import { cn } from '@/lib/utils';
+import { cn } from '@/lib/cn';
 import { insertMention, mentionCandidates, mentionQueryAt, type MentionCandidate, type PickedMention } from '@/lib/team-mailboxes/mentions';
 
 /** People the @ list shows at most. */
@@ -30,6 +30,8 @@ export function useMentionPicker({ people, more = [], selfId, text, setText }: {
   const [active, setActive] = useState(0);
   const [closedAt, setClosedAt] = useState<number | null>(null);
   const [picked, setPicked] = useState<PickedMention[]>([]);
+  // The closed @ is gone: a new one typed at its place opens the list again.
+  if (closedAt !== null && text[closedAt] !== '@') setClosedAt(null);
   const at = mentionQueryAt(text, caret);
   const candidates = useMemo(() => {
     if (!at) return [];

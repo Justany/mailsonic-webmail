@@ -1,0 +1,143 @@
+"use client";
+
+import { useEffect, useCallback } from "react";
+import { toast } from "@/stores/toast-store";
+import { onOpenTask } from "@/lib/plugin-sandbox/open-task";
+import { dueFor, type TaskDueChoice } from "@/components/calendar/task-context-menu";
+import { useIsTabInFront } from "@/hooks/use-pane-context";
+import { useTaskStore } from "@/stores/task-store";
+import type { CalendarTask } from "@/lib/jmap/types";
+import { executeTaskScopeAction, isRecurringTask, type PendingTaskScopeAction } from "@/lib/calendar-task-scope";
+import { debug } from "@/lib/debug";
+import type { RecurrenceEditScope } from "@/components/calendar/recurrence-scope-dialog";
+import { asListedTask } from "@/lib/calendar-tasks";
+import type { useCalendarShell } from "@/components/calendar/use-calendar-shell";
+import type { useCalendarData } from "@/components/calendar/use-calendar-data";
+import type { useCalendarEditors, useCalendarOpenEditors } from "@/components/calendar/use-calendar-editors";
+
+export function useCalendarTaskActions(
+  { t, describeError, client }: ReturnType<typeof useCalendarShell>,
+  { taskStore, toggleTaskCompleteFn }: ReturnType<typeof useCalendarData>,
+  { setPendingScopeAction, setShowTaskModal, editTask, setEditTask, setDeleteAsk }: ReturnType<typeof useCalendarEditors>,
+  { openEditTaskModal }: ReturnType<typeof useCalendarOpenEditors>,
+) {
+  // A plugin drawing the task view opens a task in the editor
+  // (api.ui.openTask), as a click in Bulwark's list does. Not in a tab behind another.
+  const inFront = useIsTabInFront();
+  useEffect(() => (!inFront ? undefined : onOpenTask((taskId) => {
+    const task = useTaskStore.getState().tasks.find((t) => t.id === taskId);
+    if (!task) return false;
+    openEditTaskModal(asListedTask(task));
+    return true;
+  })), [inFront, openEditTaskModal]);
+
+  const handleToggleTaskComplete = useCallback((task: CalendarTask) => {
+    if (!client) return;
+    // The checkbox shows the result; only a failure needs saying.
+    toggleTaskCompleteFn(client, task).catch((error: unknown) => {
+      toast.error(describeError(error, t("notifications.task_update_error")));
+    });
+  }, [client, toggleTaskCompleteFn, describeError, t]);
+
+  /** Changes or deletes the part of a recurring task `scope` names, and says how it went. False when it wasn't done. */
+  const changeTaskSeries = useCallback(async (scope: RecurrenceEditScope, action: PendingTaskScopeAction): Promise<boolean> => {
+    if (!client) return false;
+    const deletes = action.type === "delete_task";
+    try {
+      // false: a plugin stopped it and said why; keep the editor open.
+      if (!(await executeTaskScopeAction(client, taskStore, action, scope))) return false;
+      if (action.fromEditor) {
+        setShowTaskModal(false);
+        setEditTask(null);
+      }
+      toast.success(t(deletes ? "notifications.task_deleted" : "notifications.task_updated"));
+      return true;
+    } catch (error) {
+      debug.error("Failed to execute task scope action:", error);
+      toast.error(describeError(error, t(deletes ? "notifications.task_delete_error" : "notifications.task_save_error")));
+      return false;
+    }
+  }, [client, taskStore, describeError, t, setShowTaskModal, setEditTask]);
+
+  // false: a plugin stopped it and said why, or the save failed: the task
+  // form stays open with what was typed.
+  const handleSaveTask = useCallback(async (data: Partial<import("@/lib/jmap/types").CalendarTask>, scope: RecurrenceEditScope = "this") => {
+    if (!client) return false;
+    if (editTask && isRecurringTask(editTask)) {
+      return changeTaskSeries(scope, { type: "edit_task", task: editTask, updates: data, fromEditor: true });
+    }
+    let saved: boolean;
+    try {
+      saved = editTask
+        ? await taskStore.updateTask(client, editTask.id, data)
+        : (await taskStore.createTask(client, data)) !== null;
+    } catch (error) {
+      toast.error(describeError(error, t("notifications.task_save_error")));
+      return false;
+    }
+    if (!saved) return false;
+    toast.success(t(editTask ? "notifications.task_updated" : "notifications.task_created"));
+    setShowTaskModal(false);
+    setEditTask(null);
+    return true;
+  }, [
+    client, editTask, taskStore, describeError, t, setShowTaskModal, setEditTask, changeTaskSeries,
+  ]);
+
+  // A task delete can't be taken back, so it is asked first (R3): in the
+  // editor's button row, or in the task's row for Del and the list's menu
+  // (pim-p3-10). A chip in the grids has no room for it and opens the task.
+  const askDeleteInTaskEditor = useCallback(() => {
+    if (editTask) setDeleteAsk({ item: "task", task: editTask, at: "editor" });
+  }, [editTask, setDeleteAsk]);
+  const askDeleteTaskInRow = useCallback((task: CalendarTask) => {
+    setDeleteAsk({ item: "task", task, at: "row" });
+  }, [setDeleteAsk]);
+  const askDeleteTaskFromGrid = useCallback((task: CalendarTask) => {
+    openEditTaskModal(task);
+    setDeleteAsk({ item: "task", task, at: "editor" });
+  }, [openEditTaskModal, setDeleteAsk]);
+
+  const deleteTask = useCallback(async (task: CalendarTask, scope: RecurrenceEditScope, fromEditor: boolean) => {
+    if (!client) return;
+    if (isRecurringTask(task)) {
+      await changeTaskSeries(scope, { type: "delete_task", task, fromEditor });
+      return;
+    }
+    try {
+      // false: a plugin stopped it and said why.
+      if (!(await taskStore.deleteTask(client, task.id))) return;
+    } catch (error) {
+      toast.error(describeError(error, t("notifications.task_delete_error")));
+      return;
+    }
+    toast.success(t("notifications.task_deleted"));
+    if (editTask?.id !== task.id) return;
+    setShowTaskModal(false);
+    setEditTask(null);
+  }, [client, editTask, taskStore, describeError, t, setShowTaskModal, setEditTask, changeTaskSeries]);
+
+  const handleSetTaskDue = useCallback((task: CalendarTask, choice: TaskDueChoice) => {
+    if (!client) return;
+    if (isRecurringTask(task)) {
+      if (choice === "none") return;
+      setPendingScopeAction({ type: "edit_task", task, updates: dueFor(task, choice) });
+      return;
+    }
+    taskStore.updateTask(client, task.id, dueFor(task, choice)).catch((error: unknown) => {
+      toast.error(describeError(error, t("notifications.task_update_error")));
+    });
+  }, [client, taskStore, describeError, t, setPendingScopeAction]);
+
+  const handleMoveTask = useCallback((task: CalendarTask, calendarId: string) => {
+    if (!client) return;
+    taskStore.updateTask(client, task.id, { calendarIds: { [calendarId]: true } }).catch((error: unknown) => {
+      toast.error(describeError(error, t("notifications.task_update_error")));
+    });
+  }, [client, taskStore, describeError, t]);
+
+  return {
+    handleToggleTaskComplete, handleSaveTask, changeTaskSeries, deleteTask, askDeleteInTaskEditor,
+    askDeleteTaskInRow, askDeleteTaskFromGrid, handleSetTaskDue, handleMoveTask,
+  };
+}

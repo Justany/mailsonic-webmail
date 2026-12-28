@@ -5,7 +5,8 @@ import { SidebarAppFramesHost } from '../sidebar-app-frames-host';
 import { useSidebarApps } from '@/hooks/use-sidebar-apps';
 import { EmbeddedContext } from '@/hooks/use-is-embedded';
 import { usePolicyStore } from '@/stores/policy-store';
-import { useSettingsStore, type SidebarApp } from '@/stores/settings-store';
+import { useSettingsStore } from '@/stores/settings-store';
+import type { SidebarApp } from '@/stores/settings-state';
 import { useSidebarAppFramesStore, type LiveAppFrame } from '@/stores/sidebar-app-frames-store';
 import { APP_FRAME_ORIGINS_COOKIE } from '@/lib/security/app-frame-origins';
 
@@ -51,7 +52,7 @@ beforeEach(() => {
   document.cookie = `${APP_FRAME_ORIGINS_COOKIE}=${encodeURIComponent('https://a.example.com')}; path=/`;
   useSettingsStore.setState({ sidebarApps: [asSetting(A)], keepAppsLoaded: false });
   usePolicyStore.setState({ loaded: true });
-  useSidebarAppFramesStore.setState({ frames: [], shown: null, badges: {}, hosts: [] });
+  useSidebarAppFramesStore.setState({ frames: [], shown: [], badges: {}, hosts: [] });
   opener = null;
 });
 

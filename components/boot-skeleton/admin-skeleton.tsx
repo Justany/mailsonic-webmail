@@ -2,60 +2,87 @@
  * The admin panel as it loads (components/admin/admin-shell.tsx): the rail
  * with Admin current, the page list with its group headings, and the
  * content column; on phones the top bar, the page list or a page, and the
- * bottom bar. Page names, group headings and page descriptions are fixed
- * English text in lib/admin/admin-nav.ts, so they are drawn for real; the
- * rest is placeholders.
+ * bottom bar. Page names, group headings and page descriptions are drawn for
+ * real when the shell passes them (`names`, from the catalog); where no
+ * catalog is loaded yet they are placeholders, like the rest.
  */
-import { ArrowLeft, ChevronRight, KeyRound, LogOut, Search, Shield } from "@/components/icons";
-import { ADMIN_GROUPS, ADMIN_GROUP_LABELS, ADMIN_PAGE_ICONS } from "@/components/admin/admin-page-icons";
+import { ArrowLeft, LogOut, UserShield, Password } from "@/components/icons";
+import { ADMIN_GROUPS, ADMIN_PAGE_ICONS } from "@/components/admin/admin-page-icons";
+import type { AdminNavText } from "@/components/admin/admin-nav-text";
 import { ADMIN_PAGES, type AdminPageDef, type AdminPageId } from "@/lib/admin/admin-nav";
 import { cn } from "@/lib/cn";
-import { Block, SkeletonRegion, repeat, textWidth } from "./kit";
+import { SIDEBAR_HEAD, SIDEBAR_HEADING, SIDEBAR_HEADING_RULED, SIDEBAR_HEADING_TEXT } from "@/components/layout/sidebar/sidebar-look";
+import { SidebarRule } from "@/components/layout/sidebar/sidebar-parts";
+import { SidebarRowSkeleton } from "./sidebar-skeleton";
+import { Bar, Block, SkeletonRegion, repeat, textWidth } from "./kit";
 import { TextLine } from "./login-skeleton";
-import { BottomBarSkeleton, RailSkeleton, type RailLabels } from "./shell";
+import { ProFrameSkeleton } from "./pro-frame-skeleton";
+import { SearchField, SectionNavSkeleton } from "./settings-skeleton";
+import { BottomBarSkeleton, MvTopBarSkeleton, RailSkeleton, type RailLabels } from "./shell";
 
 const GROUPS = ADMIN_GROUPS.map((group) => ({
   group,
-  label: ADMIN_GROUP_LABELS[group],
   pages: ADMIN_PAGES.filter((page) => page.group === group),
 }));
 
-function pageDef(id: AdminPageId | null | undefined): AdminPageDef | null {
-  return id ? ADMIN_PAGES.find((page) => page.id === id) ?? null : null;
+/** The texts of the session links (admin.shell.change_password, sign_out). */
+export interface AdminSessionLabels {
+  changePassword: string;
+  signOut: string;
 }
 
-/** The search field above the page list (an Input at h-9 with the icon inside). */
-function SearchField({ placeholder }: { placeholder?: string }) {
-  return (
-    <span aria-hidden="true" className="relative block">
-      <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-      <span className="flex h-9 w-full items-center rounded-md border border-input bg-background ps-9 pe-3 text-sm text-muted-foreground">
-        {placeholder}
-      </span>
-    </span>
-  );
+/** The page and group names the skeleton draws, in the user's language. */
+export type AdminSkeletonNames = Pick<AdminNavText, "page" | "description" | "group">;
+
+/** A page's name, or a bar of about its length without a catalog. */
+function PageName({ id, names }: { id: AdminPageId; names?: AdminSkeletonNames }) {
+  return names ? <>{names.page(id)}</> : <Bar w={`${4 + (id.length % 4)}rem`} />;
+}
+
+/** A group's heading (none for `top`), or a short bar without a catalog. */
+function GroupHeading({ group, names, className }: { group: AdminPageDef["group"]; names?: AdminSkeletonNames; className: string }) {
+  if (group === "top") return null;
+  return names
+    ? <span className={className}>{names.group(group)}</span>
+    : <Bar className="my-1 h-2.5" w="4rem" />;
+}
+
+function pageDef(id: AdminPageId | null | undefined): AdminPageDef | null {
+  return id ? ADMIN_PAGES.find((page) => page.id === id) ?? null : null;
 }
 
 /**
  * "Change password" and "Sign out of admin", which a password admin gets
  * once the session check is done. Drawn while it runs (here and in the
  * shell), so the foot of the list doesn't grow under the pointer then; a
- * Stalwart admin signed in automatically loses them.
+ * Stalwart admin signed in automatically loses them. Bars where the shell
+ * has no texts to hand over yet.
  */
-export function AdminSessionLinksSkeleton({ mobile }: { mobile: boolean }) {
-  const item = cn("flex w-full items-center gap-2.5 rounded-md text-sm text-foreground", mobile ? "px-3 py-2.5" : "px-3 py-2");
+export function AdminSessionLinksSkeleton({ labels }: { labels?: AdminSessionLabels }) {
   return (
-    <>
-      <span aria-hidden="true" className={item}>
-        <KeyRound className="h-4 w-4 shrink-0 text-muted-foreground" />
-        Change password
-      </span>
-      <span aria-hidden="true" className={item}>
-        <LogOut className="h-4 w-4 shrink-0 text-muted-foreground" />
-        Sign out of admin
-      </span>
-    </>
+    <div aria-hidden="true">
+      <SidebarRowSkeleton icon={Password}>{labels ? labels.changePassword : <Bar w="7rem" />}</SidebarRowSkeleton>
+      <SidebarRowSkeleton icon={LogOut}>{labels ? labels.signOut : <Bar w="7.5rem" />}</SidebarRowSkeleton>
+    </div>
   );
+}
+
+/** The pages in their groups (PageListGroup, PageListRow). */
+function PageRows({ active, names }: { active?: AdminPageId | null; names?: AdminSkeletonNames }) {
+  return GROUPS.map(({ group, pages }, groupIndex) => (
+    <div key={group}>
+      {group !== "top" ? (
+        <div className={cn(SIDEBAR_HEADING, SIDEBAR_HEADING_RULED, "ps-6 pe-2")}>
+          <span className="flex min-h-5 items-center"><GroupHeading group={group} names={names} className={SIDEBAR_HEADING_TEXT} /></span>
+        </div>
+      ) : groupIndex > 0 ? <SidebarRule /> : null}
+      {pages.map((page) => (
+        <SidebarRowSkeleton key={page.id} icon={ADMIN_PAGE_ICONS[page.id]} selected={active === page.id}>
+          <span className="truncate"><PageName id={page.id} names={names} /></span>
+        </SidebarRowSkeleton>
+      ))}
+    </div>
+  ));
 }
 
 /** The about card at the foot of the list (AboutFooter): logo, name and version, source link. */
@@ -67,60 +94,40 @@ function AboutFooterSkeleton() {
           <Block className="w-7 h-7 shrink-0" />
           <div className="min-w-0 flex-1">
             <TextLine className="text-xs font-medium" w="5rem" />
-            <TextLine className="text-[0.6875rem]" w="7rem" />
+            <TextLine className="text-2xs" w="7rem" />
           </div>
         </div>
-        <TextLine className="shrink-0 text-[0.6875rem] w-12" w="100%" />
+        <TextLine className="shrink-0 text-2xs w-12" w="100%" />
       </div>
     </div>
   );
 }
 
 /**
- * The top of an admin page and placeholders for its sections: what the
- * content column shows while the admin session is checked. `page` gives the
- * real title and description (the title is desktop-only, as in
- * AdminPageHeader); left out, bars. `status` is announced; the boot
- * skeleton leaves it out, its region carries the one status message.
+ * What the content column shows while the admin session is checked: the row
+ * of section names and the sections, as Settings draws them. `status` is
+ * announced; the boot skeleton leaves it out, its region carries the one
+ * status message.
  */
-export function AdminContentSkeleton({ page, status }: { page?: AdminPageId | null; status?: string }) {
-  const def = pageDef(page ?? "dashboard");
+export function AdminContentSkeleton({ status }: { status?: string }) {
   return (
-    <div>
-      <div aria-hidden="true" className="mb-6 space-y-3">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-          <div className="flex items-start gap-3 min-w-0">
-            <div className="min-w-0">
-              {def && page !== undefined ? (
-                <>
-                  <span className="hidden desk:block text-xl font-semibold text-foreground leading-tight">{def.label}</span>
-                  <span className="block text-sm text-muted-foreground mt-1">{def.description}</span>
-                </>
-              ) : (
-                <>
-                  <TextLine className="text-xl font-semibold leading-tight hidden desk:block" w="10rem" />
-                  <TextLine className="text-sm mt-1" w="22rem" />
-                </>
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
+    <>
+      <SectionNavSkeleton />
       <AdminBodySkeleton status={status} />
-    </div>
+    </>
   );
 }
 
 /**
  * Placeholders for a page's sections (SettingsSection: a heading and rows of
- * settings), below its header: the pages show it while they fetch, so the
+ * settings): the pages show it while they fetch, so the
  * boot skeleton's shapes stay where they are. `status` is announced.
  */
 export function AdminBodySkeleton({ status }: { status?: string }) {
   return (
     <div data-testid="admin-body-skeleton">
       {status ? <span role="status" className="sr-only">{status}</span> : null}
-      <div aria-hidden="true" className="space-y-10">
+      <div aria-hidden="true" className="space-y-8">
         {repeat(2, (s) => (
           <div className="space-y-4">
             <TextLine className="text-lg font-medium" w={s === 0 ? "8rem" : "11rem"} />
@@ -157,100 +164,94 @@ export interface AdminSkeletonProps {
   searchLabel?: string;
   /** The phone bottom bar's labels. */
   labels?: RailLabels;
-  className?: string;
+  /** Page and group names; placeholders without them. */
+  names?: AdminSkeletonNames;
+  /** The session links' texts; placeholders without them. */
+  sessionLabels?: AdminSessionLabels;
 }
 
-export function AdminSkeleton({ label, page, backLabel, searchLabel, labels, className }: AdminSkeletonProps) {
-  const active: AdminPageId | null = page === undefined ? null : page ?? "dashboard";
+/**
+ * The page list and the page beside it. `embedded`: in a tab of the Pro
+ * shell, which has the rail and the way back to the mail.
+ */
+export function AdminSkeletonBody({ page, embedded = false, backLabel, searchLabel, names, sessionLabels }: Pick<AdminSkeletonProps, "page" | "backLabel" | "searchLabel" | "names" | "sessionLabels"> & { embedded?: boolean }) {
+  return (
+    <>
+      <div aria-hidden="true" data-side-pane="" className="flex shrink-0 flex-col border-e border-border bg-secondary" style={{ width: "var(--boot-settings-nav-w, 256px)" }}>
+        {embedded ? null : (
+          <div data-app-bar="" className={SIDEBAR_HEAD}>
+            <span className="flex h-9 w-full items-center px-2 text-sm font-medium text-muted-foreground">
+              <ArrowLeft className="me-2 h-4 w-4" />
+              {backLabel ?? <TextLine className="flex-1" w="6rem" />}
+            </span>
+          </div>
+        )}
+
+        <div className="px-2 pt-2 pb-1"><SearchField placeholder={searchLabel} /></div>
+        <div className="flex-1 overflow-hidden pb-2">
+          <PageRows active={page} names={names} />
+        </div>
+
+        <div className="flex min-h-[calc(3.5rem+1px)] flex-col justify-center border-t border-border px-1 py-1">
+          <div className="-mx-1 pb-1"><AdminSessionLinksSkeleton labels={sessionLabels} /></div>
+          <AboutFooterSkeleton />
+        </div>
+      </div>
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        {embedded ? null : (
+          <div data-window-only="" data-window-row-right="" className="h-14 box-content shrink-0 items-center gap-2 border-b border-border px-2 sm:px-4 lg:px-6">
+            <TextLine className="text-sm" w="6rem" />
+          </div>
+        )}
+        <div className="flex-1 overflow-hidden">
+          <div className="mx-auto max-w-3xl px-6 py-6">
+            <AdminContentSkeleton />
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
+export function AdminSkeleton({ label, page, backLabel, searchLabel, labels, names, sessionLabels }: AdminSkeletonProps) {
   const def = pageDef(page);
   // Phone: the list at /admin, the page below it.
   const showIndex = page === undefined ? "boot-open:hidden" : page === null ? "" : "hidden";
   const showPage = page === undefined ? "hidden boot-open:block" : page === null ? "hidden" : "";
 
   return (
+    <>
+    {/* With Tabs on, the Pro shell opens it in a tab (app/(main)/admin/_tabs-takeover.tsx). */}
+    <div className="hidden boot-pro-frame:block">
+      <ProFrameSkeleton label={label} surface="admin" />
+    </div>
     <SkeletonRegion
       surface="admin"
       label={label}
-      className={cn("h-dvh bg-background pt-[var(--app-top-inset)]", className)}
+      className="boot-pro-frame:hidden flex flex-col h-dvh bg-background desk:mv:bg-[var(--mv-canvas)] pt-[var(--app-top-inset)]"
     >
+      <MvTopBarSkeleton search={false} menu={false} active="admin" className="hidden desk:mv:flex" />
       {/* Desktop */}
-      <div className="hidden desk:flex h-full">
-        <RailSkeleton active="admin" className="flex" />
+      <div className="hidden desk:flex flex-1 min-h-0 desk:mv:mb-4 desk:mv:mx-4 desk:mv:rounded-[var(--mv-card-radius)] desk:mv:bg-background desk:mv:overflow-hidden">
+        <RailSkeleton active="admin" className="flex desk:mv:hidden" />
 
-        <div aria-hidden="true" className="flex w-64 shrink-0 flex-col border-e border-border bg-secondary">
-          <div className="border-b border-border">
-            <div className="flex h-14 items-center px-2">
-              <span className="flex h-9 w-full items-center rounded-md px-3 text-sm font-medium text-foreground">
-                <ArrowLeft className="me-2 h-4 w-4" />
-                {backLabel ?? <TextLine className="flex-1" w="6rem" />}
-              </span>
-            </div>
-          </div>
-
-          <div className="flex-1 overflow-hidden py-2">
-            <div className="px-3 pb-1 pt-1"><SearchField placeholder={searchLabel} /></div>
-            <div className="space-y-0.5 px-2">
-              {GROUPS.map(({ group, label: heading, pages }, groupIndex) => (
-                <div key={group}>
-                  {groupIndex > 0 && <div className="mx-1 my-2 border-t border-border" />}
-                  {heading && (
-                    <div className="px-3 pb-1 pt-2.5">
-                      <span className="text-[0.6875rem] font-semibold text-muted-foreground">{heading}</span>
-                    </div>
-                  )}
-                  {pages.map((p) => {
-                    const Icon = ADMIN_PAGE_ICONS[p.id];
-                    const on = active === p.id || (page === undefined && p.id === "dashboard");
-                    return (
-                      <div key={p.id}>
-                        <span
-                          className={cn(
-                            "flex w-full items-center gap-2.5 rounded-md py-2 pe-3 ps-3 text-start text-sm",
-                            on ? "bg-accent font-medium text-accent-foreground" : "text-foreground",
-                          )}
-                        >
-                          <Icon className={cn("h-4 w-4 shrink-0", on ? "text-accent-foreground" : "text-muted-foreground")} />
-                          <span className="truncate">{p.label}</span>
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div className="border-t border-border px-1 py-1">
-            <div className="space-y-0.5 px-1 py-1"><AdminSessionLinksSkeleton mobile={false} /></div>
-            <AboutFooterSkeleton />
-          </div>
-        </div>
-
-        <div className="flex min-w-0 flex-1 flex-col">
-          <div data-window-only="" data-window-row-right="" className="h-14 box-content shrink-0 items-center border-b border-border px-6">
-            <TextLine className="text-sm" w="6rem" />
-          </div>
-          <div className="flex-1 overflow-hidden">
-            <div className="mx-auto max-w-3xl px-6 py-6">
-              <AdminContentSkeleton page={page} />
-            </div>
-          </div>
-        </div>
+        <AdminSkeletonBody page={page} backLabel={backLabel} searchLabel={searchLabel} names={names} sessionLabels={sessionLabels} />
       </div>
 
       {/* Phone and tablet */}
-      <div className="flex desk:hidden h-full flex-col">
-        <div aria-hidden="true" className="flex h-14 shrink-0 items-center gap-1 border-b border-border bg-background px-2">
-          <span className="flex h-10 w-10 items-center justify-center rounded-md text-foreground">
+      <div className="flex desk:hidden flex-1 min-h-0 flex-col">
+        <div aria-hidden="true" className="flex h-14 shrink-0 items-center gap-2 border-b border-border bg-background px-4">
+          <span className="grid h-11 w-11 shrink-0 place-items-center text-foreground">
             <ArrowLeft className="h-5 w-5" />
           </span>
           <div className={cn("flex min-w-0 items-center gap-2", showIndex)}>
-            <Shield className="h-5 w-5 text-muted-foreground" />
-            <span className="truncate text-lg font-semibold">Admin</span>
+            <UserShield className="h-5 w-5 text-muted-foreground" />
+            <span className="truncate text-lg font-semibold">{labels?.admin ?? "Admin"}</span>
           </div>
           <div className={cn("min-w-0 items-center gap-2", page === undefined ? "hidden boot-open:flex" : page === null ? "hidden" : "flex")}>
-            {def ? (
-              <span className="truncate text-lg font-semibold">{def.label}</span>
+            {def && names ? (
+              <span className="truncate text-lg font-semibold">{names.page(def.id)}</span>
             ) : (
               <TextLine className="text-lg font-semibold w-32" w="100%" />
             )}
@@ -259,41 +260,17 @@ export function AdminSkeleton({ label, page, backLabel, searchLabel, labels, cla
 
         <div className="flex-1 overflow-hidden">
           <div aria-hidden="true" className={showIndex}>
-            <div className="px-4 pb-1 pt-3"><SearchField placeholder={searchLabel} /></div>
-            <div className="py-2">
-              {GROUPS.map(({ group, label: heading, pages }, groupIndex) => (
-                <div key={group}>
-                  {groupIndex > 0 && <div className="mx-5 my-2 border-t border-border" />}
-                  {heading && (
-                    <div className="px-5 pb-1.5 pt-3">
-                      <span className="text-xs font-semibold text-muted-foreground">{heading}</span>
-                    </div>
-                  )}
-                  {pages.map((p) => {
-                    const Icon = ADMIN_PAGE_ICONS[p.id];
-                    return (
-                      <div key={p.id}>
-                        <span className="flex w-full items-center justify-between py-3.5 pe-5 ps-5 text-sm text-foreground">
-                          <span className="flex items-center gap-3">
-                            <Icon className="h-4 w-4 text-muted-foreground" />
-                            {p.label}
-                          </span>
-                          <ChevronRight className="h-4 w-4 text-muted-foreground" />
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              ))}
-            </div>
+            <div className="px-2 pt-2 pb-1"><SearchField placeholder={searchLabel} /></div>
+            <PageRows names={names} />
           </div>
-          <div className={cn("p-4 pb-6", showPage)}>
-            <AdminContentSkeleton page={page} />
+          <div className={cn("p-4", showPage)}>
+            <AdminContentSkeleton />
           </div>
         </div>
 
         <BottomBarSkeleton active="admin" labels={labels} className="flex" />
       </div>
     </SkeletonRegion>
+    </>
   );
 }

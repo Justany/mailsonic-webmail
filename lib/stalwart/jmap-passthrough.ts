@@ -2,9 +2,7 @@ import { apiFetch } from '@/lib/browser-navigation';
 import { getActiveAccountSlotHeaders } from '@/lib/auth/active-account-slot';
 import { IS_LITE } from '@/lib/lite';
 import type { ManagementCapability } from '@/lib/stalwart/management-capability';
-
-export type JmapMethodCall = [string, Record<string, unknown>, string];
-export type JmapMethodResponse = [string, Record<string, unknown>, string];
+import type { JmapInvocation } from '@/lib/stalwart/jmap-api';
 
 export const STALWART_JMAP_USING = ['urn:ietf:params:jmap:core', 'urn:stalwart:jmap'];
 
@@ -38,9 +36,9 @@ export interface StalwartJmapOptions {
  * stay in an httpOnly cookie.
  */
 export async function stalwartJmap(
-  methodCalls: JmapMethodCall[],
+  methodCalls: JmapInvocation[],
   options: StalwartJmapOptions = {},
-): Promise<JmapMethodResponse[]> {
+): Promise<JmapInvocation[]> {
   if (IS_LITE) {
     // The static build has no server to hold the credentials; behave exactly
     // like a deployment with the passthrough switched off (#904).
@@ -76,7 +74,7 @@ export async function stalwartJmap(
   }
 
   const data = await response.json();
-  const responses = (data.methodResponses ?? []) as JmapMethodResponse[];
+  const responses = (data.methodResponses ?? []) as JmapInvocation[];
 
   const first = responses[0];
   if (first && first[0] === 'error') {
@@ -90,8 +88,33 @@ export async function stalwartJmap(
   return responses;
 }
 
+/**
+ * Turn two-step sign-in off with the password and code the user just typed,
+ * for a session the mail server doesn't let change it. `serverUrl` and
+ * `username` name the account they belong to: the server refuses when the
+ * slot holds another one by now. Rejects with the answer's error code.
+ */
+export async function turnOffTwoStepWithCode({ slot, ...body }: {
+  slot: number;
+  accountId: string;
+  serverUrl: string;
+  username: string;
+  password: string;
+  code: string;
+}): Promise<void> {
+  if (IS_LITE) throw buildError('Not available in the static build', 404);
+  const response = await apiFetch('/api/account/stalwart/turn-off-two-step', {
+    method: 'POST',
+    headers: { 'X-JMAP-Cookie-Slot': String(slot), 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (response.ok) return;
+  const answer = await response.json().catch(() => null) as { error?: string } | null;
+  throw buildError(answer?.error || `HTTP ${response.status}`, response.status);
+}
+
 export function requireResult<T = Record<string, unknown>>(
-  responses: JmapMethodResponse[],
+  responses: JmapInvocation[],
   expectedMethod: string,
 ): T {
   const match = responses.find(r => r[0] === expectedMethod);

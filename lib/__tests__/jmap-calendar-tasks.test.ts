@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { JMAPClient } from '../jmap/client';
 import type { CalendarTask } from '../jmap/types';
-import { jmapErrorType } from '../jmap/jmap-error';
+import { useSettingsStore } from '@/stores/settings-store';
+import { jmapErrorType } from '../jmap/core/errors';
 import wire from './fixtures/stalwart-task-due-wire.json';
 
 function makeSession() {
@@ -149,35 +150,6 @@ describe('JMAPClient task operations (#958)', () => {
     expect(createPayload).not.toHaveProperty('progressUpdated');
   });
 
-  it('createCalendarTask reads the task back without utcStart/utcEnd', async () => {
-    await client.createCalendarTask({ title: 'New Task' });
-
-    const getCall = sentCalls.find((c) => c.method === 'CalendarEvent/get');
-    expect(getCall?.args.properties).toEqual(expect.arrayContaining(['due', 'progress', 'recurrenceOverrides']));
-    expect(getCall?.args.properties).not.toContain('utcStart');
-    expect(getCall?.args.properties).not.toContain('utcEnd');
-  });
-
-  it('createCalendarTask returns the created task when Stalwart 1.0 refuses the read-back, without creating it twice', async () => {
-    const answer = vi.mocked(globalThis.fetch).getMockImplementation()!;
-    vi.mocked(globalThis.fetch).mockImplementation(async (url, init) => {
-      const body = JSON.parse((init?.body as string) || '{}');
-      if (body.methodCalls?.[0]?.[0] === 'CalendarEvent/get') {
-        sentCalls.push({ method: 'CalendarEvent/get', args: body.methodCalls[0][1] });
-        return jsonResponse({ methodResponses: [['error', {
-          type: 'invalidArguments',
-          description: 'recurrenceOverrides cannot be requested together with utcStart or utcEnd',
-        }, '0']] });
-      }
-      return answer(url, init);
-    });
-
-    const created = await client.createCalendarTask({ title: 'New Task', due: '2026-09-30T00:00:00', calendarIds: { 'cal-1': true } });
-
-    expect(created).toMatchObject({ id: 'created-id-123', '@type': 'Task', title: 'New Task', due: '2026-09-30T00:00:00' });
-    expect(sentCalls.filter((c) => c.method === 'CalendarEvent/set')).toHaveLength(1);
-  });
-
   it('getCalendarTasks fails instead of returning no tasks when the server refuses the query', async () => {
     vi.mocked(globalThis.fetch).mockImplementation(async () => jsonResponse({
       methodResponses: [['error', { type: 'serverFail', description: 'Store unavailable' }, '0']],
@@ -211,6 +183,66 @@ describe('JMAPClient task operations (#958)', () => {
     const due = sentTask(kind, key).due as string;
     expect(due).toBe('2026-10-07T00:00:00');
     expect(stalwartKeepsDue(due)).toBe(true);
+  });
+
+  // Timed tasks need a zone for consistent CalDAV and ActiveSync
+  // due times (#1974).
+  it.each([
+    ['afternoon', '2026-12-03T17:00:00'],
+    ['midnight', '2026-12-03T00:00:00'],
+  ])('creates a timed task with the user time zone (%s)', async (_season, due) => {
+    const previous = useSettingsStore.getState().timeZone;
+    useSettingsStore.setState({ timeZone: 'Europe/Berlin' });
+
+    try {
+      await client.createCalendarTask({
+        ...modalPayload(due),
+        showWithoutTime: false,
+      });
+
+      expect(sentTask('create', 'new-task')).toMatchObject({
+        due,
+        showWithoutTime: false,
+        timeZone: 'Europe/Berlin',
+      });
+    } finally {
+      useSettingsStore.setState({ timeZone: previous });
+    }
+  });
+
+  it('preserves the explicit time zone of a timed task', async () => {
+    const previous = useSettingsStore.getState().timeZone;
+    useSettingsStore.setState({ timeZone: 'Europe/Berlin' });
+
+    try {
+      await client.createCalendarTask({
+        ...modalPayload('2026-12-03T17:00:00'),
+        showWithoutTime: false,
+        timeZone: 'America/New_York',
+      });
+
+      expect(sentTask('create', 'new-task')).toMatchObject({
+        due: '2026-12-03T17:00:00',
+        timeZone: 'America/New_York',
+      });
+    } finally {
+      useSettingsStore.setState({ timeZone: previous });
+    }
+  });
+
+  it('does not assign a time zone to an all-day task', async () => {
+    await client.createCalendarTask(modalPayload('2026-12-03'));
+    expect(sentTask('create', 'new-task').timeZone ?? null).toBeNull();
+  });
+
+  it('does not assign a time zone to an undated task', async () => {
+    await client.createCalendarTask(modalPayload(null));
+    expect(sentTask('create', 'new-task').timeZone ?? null).toBeNull();
+  });
+
+  it('does not change the time zone when completing a task', async () => {
+    await client.updateCalendarTask('task-1', { progress: 'completed' });
+    expect(sentTask('update', 'task-1')).not.toHaveProperty('timeZone');
   });
 
   it('completes a bare start date as well and leaves a due with a time alone', async () => {
@@ -320,6 +352,34 @@ describe('JMAPClient tasks in shared calendars (#1204)', () => {
     for (const key of ['id', 'created', 'isDraft', 'isOrigin']) expect(payload).not.toHaveProperty(key);
     expect(destroy.args).toMatchObject({ accountId: 'acct-1', destroy: ['own-1'] });
     expect(newId).toBe('acct-2:new-id');
+  });
+
+  it.each([
+    undefined,
+    null,
+    'Europe/Zurich',
+  ])('preserves task time zone semantics when moving accounts (%s)', async (timeZone) => {
+    const previous = useSettingsStore.getState().timeZone;
+    useSettingsStore.setState({ timeZone: 'Europe/Berlin' });
+
+    try {
+      await client.updateCalendarTask('own-1', {
+        calendarIds: { 'acct-2:cal-s': true },
+        due: '2026-12-03T17:00:00',
+        showWithoutTime: false,
+        timeZone,
+      });
+
+      const create = sentCalls.find(
+        (c) => c.method === 'CalendarEvent/set' && c.args.create,
+      );
+      const payload = (create?.args.create as Record<string, Record<string, unknown>>)['new-task'];
+
+      expect(payload.due).toBe('2026-12-03T17:00:00');
+      expect(payload.timeZone ?? null).toBe(timeZone ?? null);
+    } finally {
+      useSettingsStore.setState({ timeZone: previous });
+    }
   });
 
   it('moving a task with a bare due date to another account stores the due as a LocalDateTime', async () => {

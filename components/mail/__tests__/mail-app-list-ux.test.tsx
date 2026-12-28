@@ -12,7 +12,8 @@ import { DEFAULT_SEARCH_FILTERS } from '@/lib/jmap/search-utils';
 
 // The empty reading pane beside the list holds the first-run tips (mail-15)
 // and, with messages selected, the selection's count and buttons (mail-10).
-// The New folder dialogs are titled without the menu item's "…" (mail-29).
+// Where the folder list has no room for the field, a new folder's name is asked in a
+// dialog, titled without the menu item's "…" (mail-29).
 
 const device = vi.hoisted(() => ({ current: { isMobile: false, isCompact: false, isDesktop: true } }));
 const listProps = vi.hoisted(() => ({ host: undefined as HTMLElement | null | undefined }));
@@ -51,7 +52,9 @@ vi.mock('@/components/layout/mv-top-bar', () => ({ MvTopBar: () => null }));
 vi.mock('@/components/search/mv-search-form', () => ({ MvSearchForm: () => null }));
 vi.mock('@/components/layout/calendar-event-notification-toaster', () => ({ CalendarEventNotificationToaster: () => null }));
 vi.mock('@/components/layout/share-notification-toaster', () => ({ ShareNotificationToaster: () => null }));
-vi.mock('@/components/layout/mobile-header', () => ({ MobileHeader: () => null }));
+vi.mock('@/components/layout/mobile-header', () => ({
+  MobileHeader: ({ onOpenSearch }: { onOpenSearch?: () => void }) => (onOpenSearch ? <button onClick={onOpenSearch}>stub open search</button> : null),
+}));
 vi.mock('@/components/layout/mv-side-panel', () => ({ MvSidePanel: () => null }));
 vi.mock('@/components/email/message-list-tabs', () => ({ useMessageListPanelProps: (id: string) => ({ id }), MessageListTabs: () => null }));
 vi.mock('@/components/search/search-box', () => ({ SearchBox: () => null }));
@@ -186,13 +189,38 @@ describe('the list header checkbox (mail-p2-11)', () => {
   });
 });
 
-describe('the new folder dialogs', () => {
+describe('a new folder without the folder list on screen', () => {
   it.each([
     ['stub new folder', 'mail_list_extra.new_folder_title'],
-    ['stub new subfolder', 'mail_list_extra.new_subfolder_title'],
-  ])('%s is titled without the menu item’s ellipsis', async (button, title) => {
+    ['stub new subfolder', 'mailbox_context_menu.name_in'],
+  ])('%s asks in a dialog titled without the menu item’s ellipsis', async (button, title) => {
     render(<MailApp />);
     fireEvent.click(await screen.findByText(button, {}, { timeout: 5000 }));
     expect(await screen.findByText(title)).toBeTruthy();
+  });
+});
+
+describe('the search count line', () => {
+  it('counts the hits above the results', () => {
+    useEmailStore.setState({ searchQuery: 'm1' } as never);
+    render(<MailApp />);
+    expect(screen.getByText(/conversations_found/)).toBeTruthy();
+  });
+
+  it('stays away without hits, where the empty list already says so', () => {
+    useEmailStore.setState({ searchQuery: 'nothing', emails: [] } as never);
+    render(<MailApp />);
+    expect(screen.queryByText(/conversations_found|results_found|search_count/)).toBeNull();
+  });
+});
+
+describe('the phone search screen', () => {
+  it('is one row: back, the field, the folder menu, without a title repeating the placeholder', () => {
+    device.current = { isMobile: true, isCompact: false, isDesktop: false };
+    render(<MailApp />);
+    fireEvent.click(screen.getByText('stub open search'));
+    expect(screen.getAllByRole('button', { name: 'sidebar.mobile.go_back' })).toHaveLength(1);
+    expect(screen.queryByText('sidebar.search_placeholder')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^email_list\.batch_actions\.select/ })).toBeNull();
   });
 });

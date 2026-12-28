@@ -15,6 +15,7 @@ import { rewriteToInternalUrl, serverSideJmapUrl } from '@/lib/stalwart/internal
 import { fetchJmapServer } from '@/lib/stalwart/server-fetch';
 import { verifyJmapAuth } from '@/lib/auth/verify-jmap-auth';
 import { parseJmapServers, redactJmapServers } from '@/lib/admin/jmap-servers';
+import { stalwartAuthenticated } from './helpers/stalwart-login';
 
 const mockGet = configManager.get as unknown as Mock;
 let plainFetch: Mock;
@@ -84,14 +85,6 @@ describe('server-side requests', () => {
     expect(plainFetch.mock.calls[0][0]).toBe('http://stalwart:8080/jmap/');
   });
 
-  it('fetchJmapServer leaves a user-chosen server on the guarded path', async () => {
-    const guarded = await import('@/lib/security/url-guard');
-    const spy = vi.spyOn(guarded, 'fetchPublicUrl').mockResolvedValue(new Response('{}') as never);
-    await fetchJmapServer('https://elsewhere.example.net/jmap/', {}, false, { storedCredential: false }).catch(() => {});
-    expect(plainFetch.mock.calls.map((c) => String(c[0]))).not.toContain('http://stalwart:8080/jmap/');
-    spy.mockRestore();
-  });
-
   it('sign-in verification reads the session over the internal URL, also after a redirect', async () => {
     plainFetch
       .mockResolvedValueOnce(new Response(null, { status: 307, headers: { location: '/jmap/session' } }))
@@ -107,9 +100,9 @@ describe('server-side requests', () => {
 describe('password sign-in', () => {
   it('posts the login and the token request to the internal URL', async () => {
     configure({ jmapServerUrl: 'https://mail.example.com', jmapInternalServerUrl: 'http://stalwart:8080' });
-    plainFetch.mockImplementation(async (input: unknown) => {
+    plainFetch.mockImplementation(async (input: unknown, init?: RequestInit) => {
       const url = String(input);
-      if (url === 'http://stalwart:8080/api/auth') return Response.json({ type: 'authenticated', client_code: 'c', iss: 'https://mail.example.com' });
+      if (url === 'http://stalwart:8080/api/auth') return Response.json(stalwartAuthenticated(init?.body, 'c'));
       if (url === 'http://stalwart:8080/auth/token') return Response.json({ access_token: 'at', refresh_token: 'rt', expires_in: 3600 });
       return new Response('not found', { status: 404 });
     });

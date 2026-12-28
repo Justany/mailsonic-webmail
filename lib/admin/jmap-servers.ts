@@ -2,6 +2,7 @@
  * Multi-server JMAP support: schema, parsing, lookup, and redaction helpers.
  */
 import { isDesktopTrustedServer } from '@/lib/desktop/trusted-servers';
+import { parseHttpUrl, trimUrl } from '@/lib/http-url';
 
 
 export interface JmapServerOAuthConfig {
@@ -65,19 +66,6 @@ export interface PublicJmapServerEntry {
 
 const ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
 
-function trimUrl(url: string): string {
-  return url.trim().replace(/\/+$/, '');
-}
-
-function isHttpUrl(url: string): boolean {
-  try {
-    const u = new URL(url);
-    return u.protocol === 'https:' || u.protocol === 'http:';
-  } catch {
-    return false;
-  }
-}
-
 /** Parse the raw config value (may be array, string JSON, or null). */
 export function parseJmapServers(raw: unknown): JmapServerEntry[] {
   if (!raw) return [];
@@ -100,7 +88,7 @@ export function parseJmapServers(raw: unknown): JmapServerEntry[] {
     const label = typeof e.label === 'string' ? e.label.trim() : '';
     const url = typeof e.url === 'string' ? trimUrl(e.url) : '';
     if (!id || !ID_RE.test(id) || seen.has(id)) continue;
-    if (!url || !isHttpUrl(url)) continue;
+    if (!url || !parseHttpUrl(url)) continue;
     seen.add(id);
     const domains = Array.isArray(e.domains)
       ? e.domains
@@ -120,10 +108,10 @@ export function parseJmapServers(raw: unknown): JmapServerEntry[] {
       if (clientId || issuerUrl || clientSecret || endSessionUrl) {
         oauth = {};
         if (clientId) oauth.clientId = clientId;
-        if (issuerUrl && isHttpUrl(issuerUrl)) oauth.issuerUrl = issuerUrl;
+        if (issuerUrl && parseHttpUrl(issuerUrl)) oauth.issuerUrl = issuerUrl;
         if (clientSecret) oauth.clientSecret = clientSecret;
         if (buttonLabel) oauth.buttonLabel = buttonLabel;
-        if (endSessionUrl && isHttpUrl(endSessionUrl)) oauth.endSessionUrl = endSessionUrl;
+        if (endSessionUrl && parseHttpUrl(endSessionUrl)) oauth.endSessionUrl = endSessionUrl;
       }
     }
     const internalUrl = typeof e.internalUrl === 'string' ? trimUrl(e.internalUrl) : '';
@@ -132,7 +120,7 @@ export function parseJmapServers(raw: unknown): JmapServerEntry[] {
       label: label || id,
       url,
       ...(domains.length > 0 ? { domains } : {}),
-      ...(internalUrl && isHttpUrl(internalUrl) ? { internalUrl } : {}),
+      ...(internalUrl && parseHttpUrl(internalUrl) ? { internalUrl } : {}),
       ...(oauth ? { oauth } : {}),
       // Only an explicit true: anything else is the default, off.
       ...(e.adminAccess === true ? { adminAccess: true } : {}),

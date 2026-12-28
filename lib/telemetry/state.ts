@@ -2,12 +2,16 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { logger } from '@/lib/logger';
 import { getStore, type CollectionOptions } from '@/lib/shared-store';
-import { isStoreUnavailable, StoredDataUnreadableError } from '@/lib/stored-data-errors';
+import { isStoreUnavailable } from '@/lib/stored-data-errors';
+import { jsonStateDoc, STATE_DOC } from '@/lib/server/json-state-doc';
 import type { TelemetryStateFile, ConsentState, ErrorsConsent } from './types';
 import { DEFAULT_ENDPOINT } from './types';
 import { isNoThirdPartyTrafficOn } from '@/lib/admin/third-party-mode';
 import { IS_DESKTOP_BUILD } from '@/lib/desktop/flag';
 import { desktopServerPrivacy } from '@/lib/desktop/server-privacy';
+import { errorMessage } from '@/lib/error-message';
+import { envFlag } from '@/lib/env-flag';
+import { envWord } from '@/lib/flag-words.mjs';
 
 export function getDir(): string {
   return process.env.TELEMETRY_DATA_DIR ||
@@ -28,7 +32,6 @@ export const TELEMETRY_COLLECTION: CollectionOptions = {
   },
 };
 
-export const STATE_DOC = 'state.json';
 const ID_DOC = '.telemetry-id';
 const UUID = /^[0-9a-f-]{36}$/i;
 
@@ -37,14 +40,9 @@ export function telemetryDocs() {
 }
 
 function envOverride(): ConsentState | null {
-  const v = (process.env.BULWARK_TELEMETRY ?? '').toLowerCase();
-  if (v === 'off' || v === 'false' || v === '0' || v === 'no') return 'off';
-  if (v === 'on' || v === 'true' || v === '1' || v === 'yes') return 'on';
-  if (process.env.BULWARK_TELEMETRY_DISABLED) {
-    const d = process.env.BULWARK_TELEMETRY_DISABLED.toLowerCase();
-    if (d === '1' || d === 'true' || d === 'yes') return 'off';
-  }
-  return null;
+  const set = envFlag('BULWARK_TELEMETRY');
+  if (set !== null) return set ? 'on' : 'off';
+  return envFlag('BULWARK_TELEMETRY_DISABLED') ? 'off' : null;
 }
 
 /**
@@ -77,30 +75,29 @@ export async function getInstanceId(): Promise<string> {
 // var, or with one click in the admin UI. Heartbeats are anonymous: no PII,
 // just version/platform/feature toggles. Enabling helps us improve the product.
 // See https://bulwarkmail.org/docs/legal/privacy/telemetry.
-const DEFAULTS: TelemetryStateFile = {
-  consent: 'off',
-  endpoint: DEFAULT_ENDPOINT,
-  consentedAt: null,
-  lastSentAt: null,
-  nextScheduledAt: null,
-};
-
-function serialize(state: TelemetryStateFile): string {
-  return JSON.stringify(state, null, 2);
-}
-
-function parse(data: Buffer): TelemetryStateFile {
-  return { ...DEFAULTS, ...(JSON.parse(data.toString('utf8')) as Partial<TelemetryStateFile>) };
-}
+const stateDoc = jsonStateDoc<TelemetryStateFile>({
+  docs: telemetryDocs,
+  label: 'telemetry',
+  defaults: () => ({
+    consent: 'off',
+    endpoint: DEFAULT_ENDPOINT,
+    consentedAt: null,
+    lastSentAt: null,
+    nextScheduledAt: null,
+  }),
+  // Unreadable is not missing, here as on reads: writing the defaults with
+  // one change would throw away the admin's consent and endpoint.
+  unreadable: { mode: 'refuse', name: 'telemetry state' },
+});
 
 function readFailed(err: unknown): TelemetryStateFile {
   // Unreadable is not missing: answer with the defaults (so nothing is
   // sent on a guess) but leave the file alone, or a passing read error
   // would switch the admin's consent off for good.
   logger.warn('telemetry: state read failed', {
-    error: err instanceof Error ? err.message : String(err),
+    error: errorMessage(err),
   });
-  return { ...DEFAULTS };
+  return stateDoc.defaults();
 }
 
 // Once per process: the read that hits this runs on every page load.
@@ -109,7 +106,7 @@ function warnDefaultNotStored(err: unknown): void {
   if (warnedDefaultNotStored) return;
   warnedDefaultNotStored = true;
   logger.warn('telemetry: the telemetry folder is not writable, the default state was not stored', {
-    error: err instanceof Error ? err.message : String(err),
+    error: errorMessage(err),
   });
 }
 
@@ -128,7 +125,7 @@ export async function loadStateVersioned(): Promise<{ state: TelemetryStateFile;
   }
   if (current) {
     try {
-      return { state: parse(current.data), version: current.version };
+      return { state: stateDoc.parse(current.data), version: current.version };
     } catch (err) {
       return { state: readFailed(err), version: null };
     }
@@ -136,10 +133,10 @@ export async function loadStateVersioned(): Promise<{ state: TelemetryStateFile;
   // First-ever load on a fresh install: persist the default-off state so the
   // instance id and (lack of) consent are stable across restarts. The admin
   // can opt in later via the UI or the BULWARK_TELEMETRY env var.
-  const fresh: TelemetryStateFile = { ...DEFAULTS };
+  const fresh = stateDoc.defaults();
   let written;
   try {
-    written = await docs.put(STATE_DOC, serialize(fresh), { ifVersion: null });
+    written = await docs.put(STATE_DOC, stateDoc.serialize(fresh), { ifVersion: null });
   } catch (err) {
     if (isStoreUnavailable(err)) throw err;
     // A telemetry folder this process can't write to (a volume owned by
@@ -151,7 +148,7 @@ export async function loadStateVersioned(): Promise<{ state: TelemetryStateFile;
   if (written.ok) return { state: fresh, version: written.version };
   // Another replica created it first.
   return written.current
-    ? { state: parse(written.current.data), version: written.current.version }
+    ? { state: stateDoc.parse(written.current.data), version: written.current.version }
     : { state: fresh, version: null };
 }
 
@@ -159,9 +156,7 @@ export async function loadState(): Promise<TelemetryStateFile> {
   return (await loadStateVersioned()).state;
 }
 
-export async function saveState(state: TelemetryStateFile): Promise<void> {
-  await telemetryDocs().put(STATE_DOC, serialize(state));
-}
+export const saveState = stateDoc.save;
 
 /**
  * Change some fields of the stored state without undoing a write that
@@ -169,23 +164,7 @@ export async function saveState(state: TelemetryStateFile): Promise<void> {
  * `change` may run more than once. Returns the state written. A state file
  * that doesn't parse throws StoredDataUnreadableError and is left as it is.
  */
-export async function updateState(change: (state: TelemetryStateFile) => void): Promise<TelemetryStateFile> {
-  let next: TelemetryStateFile = { ...DEFAULTS };
-  await telemetryDocs().update(STATE_DOC, (current) => {
-    let state: TelemetryStateFile;
-    try {
-      state = current ? parse(current) : { ...DEFAULTS };
-    } catch (err) {
-      // Unreadable is not missing, here as on reads: writing the defaults
-      // with one change would throw away the admin's consent and endpoint.
-      throw new StoredDataUnreadableError('telemetry state', { cause: err });
-    }
-    change(state);
-    next = state;
-    return serialize(state);
-  });
-  return next;
-}
+export const updateState = stateDoc.update;
 
 /**
  * Write `state` only if the stored state is still at `version` (from
@@ -193,15 +172,15 @@ export async function updateState(change: (state: TelemetryStateFile) => void): 
  */
 export async function saveStateIfUnchanged(state: TelemetryStateFile, version: string | null): Promise<boolean> {
   if (version === null) return false;
-  return (await telemetryDocs().put(STATE_DOC, serialize(state), { ifVersion: version })).ok;
+  return (await telemetryDocs().put(STATE_DOC, stateDoc.serialize(state), { ifVersion: version })).ok;
 }
 
 function errorsEnvOverride(): ErrorsConsent | null {
-  const v = (process.env.BULWARK_TELEMETRY_ERRORS ?? '').toLowerCase();
-  if (v === 'off' || v === 'false' || v === '0' || v === 'no') return 'off';
-  if (v === 'on' || v === 'true' || v === '1' || v === 'yes' || v === 'daily') return 'on';
-  if (v === 'instant') return 'instant';
-  return null;
+  const word = envWord(process.env.BULWARK_TELEMETRY_ERRORS);
+  if (word === 'daily') return 'on';
+  if (word === 'instant') return 'instant';
+  const set = envFlag('BULWARK_TELEMETRY_ERRORS');
+  return set === null ? null : set ? 'on' : 'off';
 }
 
 /**

@@ -1,19 +1,20 @@
 "use client";
 
-import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useFormatter, useTranslations } from "next-intl";
 import {
-  AlertCircle, AlertTriangle, ArrowDown, ArrowUp, FolderOpen, FolderSync, HardDrive, HelpCircle, Loader2, Trash2, type AppIcon,
+  AlertCircle, AlertTriangle, FolderOpen, FolderSync, HelpCircle, Loader2, type AppIcon, Upload, Download, ClearAll, Folder,
 } from "@/components/icons";
 import { Button } from "@/components/ui/button";
-import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { useAskInPlace } from "@/components/ui/ask-in-place";
 import { FolderPickerDialog, type PickerFolder } from "@/components/files/folder-picker-dialog";
 import { FilesSyncStatusLine } from "@/components/files-sync/files-sync-status-line";
 import { MassDeleteQuestion, useInlineMassDeleteQuestions } from "@/components/files-sync/files-sync-prompts";
 import { activityMessage, rootName, syncTimeOptions } from "@/components/files-sync/files-sync-text";
 import { fileNodeKind } from "@/lib/jmap/filenode-kind";
 import { findTrashFolder, trashSubtreeIds } from "@/lib/files-trash";
-import { cn, formatFileSize } from "@/lib/utils";
+import { cn } from "@/lib/cn";
+import { formatFileSize } from "@/lib/file-size";
 import { getDesktopBridge } from "@/lib/desktop/bridge";
 import type { DesktopOsStatus, FilesDriveState, FilesError, FilesRoot } from "@/lib/desktop/types";
 import type { FilesSyncActivity, FilesSyncActivityKind } from "@/lib/files-sync/types";
@@ -33,10 +34,6 @@ import { SettingItem, SettingsSection, Select, ToggleSwitch } from "./settings-s
  */
 /** The account the page shows (files-p3-20): the one on screen unless the user picked another. */
 const ViewedAccount = createContext<string | null>(null);
-
-function useViewedAccount(): string | null {
-  return useContext(ViewedAccount);
-}
 
 export function DesktopFilesSettings() {
   const available = useFilesSyncStore((s) => s.available);
@@ -173,7 +170,7 @@ function DriveSection({ drive }: { drive: FilesDriveState }) {
   const setStartAtLogin = (on: boolean) => {
     void getDesktopBridge()?.os?.setSettings({ startAtLogin: on }).catch(() => null);
   };
-  const account = useViewedAccount();
+  const account = useContext(ViewedAccount);
   const roots = useFilesSyncStore((s) => s.roots);
   const status = useFilesSyncStore((s) => s.status);
   const controller = useFilesSyncStore((s) => s.controller);
@@ -347,7 +344,7 @@ function FoldersSection() {
   const t = useTranslations("files_sync");
   const tx = useTranslations("files_sync_extra.folders");
   const tFiles = useTranslations("files");
-  const account = useViewedAccount();
+  const account = useContext(ViewedAccount);
   /** The folder on this computer, picked first (settings-p3-4). */
   const [chosen, setChosen] = useState<{ token: string; name: string } | null>(null);
   const roots = useFilesSyncStore((s) => s.roots);
@@ -356,13 +353,23 @@ function FoldersSection() {
   const [folders, setFolders] = useState<PickerFolder[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [removing, setRemoving] = useState<FilesRoot | null>(null);
+  const ask = useAskInPlace();
 
   const folderRoots = roots.filter((r) => r.kind === "folder" && (!account || r.account === account));
 
+  // The account shown when the folders arrive: another one picked meanwhile
+  // must not be offered the first one's folders (a pick adds it under the
+  // account on screen). Taken over at commit, so a render React throws away
+  // doesn't count as on screen.
+  const accountRef = useRef(account);
+  useLayoutEffect(() => { accountRef.current = account; });
   const showFiles = () => {
+    const forAccount = account;
     setLoading(true);
-    loadFolders(account).then(setFolders, () => setError("folders.load_failed")).finally(() => setLoading(false));
+    loadFolders(forAccount).then(
+      (list) => { if (accountRef.current === forAccount) setFolders(list); },
+      () => { if (accountRef.current === forAccount) setError("folders.load_failed"); },
+    ).finally(() => setLoading(false));
   };
   const openPicker = () => {
     setError(null);
@@ -405,6 +412,20 @@ function FoldersSection() {
     setFolders((prev) => (prev ? [...prev, folder] : [folder]));
     return folder;
   };
+  const stop = async (rootId: string) => {
+    const ok = await ask.confirm({
+      at: rootId,
+      title: t("folders.remove_title"),
+      message: t("folders.remove_message"),
+      confirmText: t("folders.remove_confirm"),
+      variant: "destructive",
+    });
+    if (!ok || !controller) return;
+    // What waits here goes up first; whatever can't stays in the folder (files-p3-2).
+    void requestFlush({ rootId, kind: "folder", purpose: "stop-folder" }).then((go) => {
+      if (go) return controller.removeRoot(rootId);
+    }).catch(() => {});
+  };
   // A Files folder named like the one on this computer, at the top: ready to pick.
   const sameName = chosen && folders
     ? folders.find((folder) => folder.parentId === null && folder.name.localeCompare(chosen.name, undefined, { sensitivity: "accent" }) === 0)?.id ?? null
@@ -423,7 +444,9 @@ function FoldersSection() {
       ) : (
         <ul className="divide-y divide-border rounded-md border border-border">
           {folderRoots.map((root) => (
-            <FolderRow key={root.id} root={root} onRemove={() => setRemoving(root)} />
+            <li key={root.id} data-files-sync-root={root.id}>
+              {ask.place(root.id, <FolderRow root={root} onRemove={() => void stop(root.id)} />)}
+            </li>
           ))}
         </ul>
       )}
@@ -451,22 +474,7 @@ function FoldersSection() {
           newFolderName={chosen?.name ?? ""}
         />
       )}
-      <ConfirmDialog
-        isOpen={!!removing}
-        onClose={() => setRemoving(null)}
-        onConfirm={() => {
-          if (!removing || !controller) return;
-          const rootId = removing.id;
-          // What waits here goes up first; whatever can't stays in the folder (files-p3-2).
-          void requestFlush({ rootId, kind: "folder", purpose: "stop-folder" }).then((go) => {
-            if (go) return controller.removeRoot(rootId);
-          }).catch(() => {});
-        }}
-        title={t("folders.remove_title")}
-        message={t("folders.remove_message")}
-        confirmText={t("folders.remove_confirm")}
-        variant="destructive"
-      />
+      {ask.fallback}
     </SettingsSection>
   );
 }
@@ -482,8 +490,8 @@ function FolderRow({ root, onRemove }: { root: FilesRoot; onRemove: () => void }
   const asking = status?.state === "confirm-delete";
   const open = () => { void controller?.openRoot(root.id); };
   return (
-    <li className="p-3" data-files-sync-root={root.id}>
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+    <div className="p-3">
+      <div className="flex flex-col gap-2 @lg:flex-row @lg:items-start @lg:justify-between">
         <div className="flex items-start gap-2.5 min-w-0">
           <FolderSync className="w-4 h-4 mt-0.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           <div className="min-w-0 space-y-0.5">
@@ -511,7 +519,7 @@ function FolderRow({ root, onRemove }: { root: FilesRoot; onRemove: () => void }
         </div>
       </div>
       {status?.state === "confirm-delete" && status.massDelete && <MassDeleteQuestion root={root} status={status} />}
-    </li>
+    </div>
   );
 }
 
@@ -523,8 +531,8 @@ function ActivityMark({ item }: { item: FilesSyncActivity }) {
   if (ERROR_KINDS.has(item.kind)) mark = { icon: AlertCircle, label: t("activity.mark_error"), className: "text-destructive" };
   else if (item.kind === "conflict") mark = { icon: AlertTriangle, label: t("activity.mark_conflict"), className: "text-amber-600 dark:text-amber-400" };
   else if (item.kind === "mass-delete") mark = { icon: HelpCircle, label: t("activity.mark_question"), className: "text-amber-600 dark:text-amber-400" };
-  else if (item.direction === "up") mark = { icon: ArrowUp, label: t("activity.to_files"), className: "text-muted-foreground" };
-  else if (item.direction === "down") mark = { icon: ArrowDown, label: t("activity.to_computer"), className: "text-muted-foreground" };
+  else if (item.direction === "up") mark = { icon: Upload, label: t("activity.to_files"), className: "text-muted-foreground" };
+  else if (item.direction === "down") mark = { icon: Download, label: t("activity.to_computer"), className: "text-muted-foreground" };
   if (!mark) return <span className="w-3.5 shrink-0" aria-hidden="true" />;
   const Icon = mark.icon;
   return (
@@ -570,7 +578,7 @@ function ActivitySection() {
   const allRoots = useFilesSyncStore((s) => s.roots);
   const status = useFilesSyncStore((s) => s.status);
   const controller = useFilesSyncStore((s) => s.controller);
-  const account = useViewedAccount();
+  const account = useContext(ViewedAccount);
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
   const roots = useMemo(() => allRoots.filter((root) => !account || root.account === account), [allRoots, account]);
   const activity = useMemo(() => {
@@ -601,7 +609,7 @@ function ActivitySection() {
         </time>
         {root && (
           <span className="inline-flex items-center gap-1 text-xs text-muted-foreground shrink-0 max-w-[30%] mt-0.5">
-            {root.kind === "drive" ? <HardDrive className="w-3 h-3 shrink-0" aria-hidden="true" /> : <FolderSync className="w-3 h-3 shrink-0" aria-hidden="true" />}
+            <Folder className="w-3 h-3 shrink-0" aria-hidden="true" />
             <span className="truncate">{rootName(root, t("drive.root_name"))}</span>
           </span>
         )}
@@ -667,7 +675,7 @@ function ActivitySection() {
             onClick={() => controller?.clearActivity(account ?? undefined)}
             data-testid="files-sync-clear-activity"
           >
-            <Trash2 className="w-4 h-4" />{t("activity.clear")}
+            <ClearAll className="w-4 h-4" />{t("activity.clear")}
           </Button>
         </div>
       )}

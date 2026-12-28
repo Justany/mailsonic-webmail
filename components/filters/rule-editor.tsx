@@ -4,32 +4,36 @@ import { useState, useCallback, useEffect, useMemo, useRef, type ReactNode } fro
 import { useLocale, useTranslations } from "next-intl";
 import { sortFolderTree } from "@/lib/move-menu";
 import { Button } from "@/components/ui/button";
+import { DateTimeField } from "@/components/ui/date-time-field";
 import { Input } from "@/components/ui/input";
-import { ChevronDown, Plus, X } from "@/components/icons";
+import { ArrowLeft, ChevronDown, ChevronRight, Folder, Forward, MailOpen, Plus, SlidersHorizontal, Star, Tag, Trash2, X, type AppIcon } from "@/components/icons";
 import { IconButton } from "@/components/ui/icon-button";
 import { Dialog } from "@/components/ui/dialog";
-import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { useConfirmDialog } from "@/hooks/use-confirm-dialog";
-import { useDiscardChanges } from "@/components/settings/use-discard-changes";
+import { DIALOG_FOOTER_QUESTION, useDiscardChanges } from "@/components/settings/use-discard-changes";
 import type { FilterRule, FilterCondition, FilterConditionField, FilterComparator } from "@/lib/jmap/sieve-types";
 import type { Mailbox } from "@/lib/jmap/types";
 import { isValidSieveHeaderName } from "@/lib/sieve/generator";
 import { REGEX_FIELDS, isValidSieveRegex, usesRegex } from "@/lib/sieve/regex";
-import { buildMailboxTree, type MailboxNode, generateUUID, cn } from "@/lib/utils";
+import { buildMailboxTree, type MailboxNode } from "@/lib/mailbox-tree";
+import { generateUUID } from "@/lib/uuid";
+import { cn } from "@/lib/cn";
 import { sameCondition, type RuleSuggestion } from "@/lib/filters/quick-rules";
 import { appliesToExisting, includesJunk, type ApplyScope } from "@/lib/filters/rule-scope";
 import { ruleForwards, ruleStops } from "@/lib/filters/forward-limit";
-import { hasPeriod, isPeriodBoundary } from "@/lib/sieve/period";
-import { fromWallClock, getEffectiveTimeZone, getWallClock } from "@/lib/timezone";
+import { fieldMoment, hasPeriod, isPeriodBoundary, momentField } from "@/lib/sieve/period";
+import { singleLine } from "@/lib/sieve/strings";
+import { getEffectiveTimeZone } from "@/lib/timezone";
 import {
   blockedActions,
   checklistFromActions,
   checklistProblem,
   checklistToActions,
+  emptyChecklist,
   foldStopAction,
   formatSize,
   keepActionOrder,
   parseSize,
+  unfoldStopAction,
   type Checklist,
   type ChecklistKey,
   type SizeUnit,
@@ -66,12 +70,49 @@ const KINDS: ConditionKind[] = [
 const TEXT_COMPARATORS: FilterComparator[] = [
   "contains", "not_contains", "is", "not_is", "starts_with", "ends_with", "matches",
 ];
-const ADDRESS_COMPARATORS: FilterComparator[] = [...TEXT_COMPARATORS, "address_is", "domain_is"];
+const ADDRESS_COMPARATORS: FilterComparator[] = [...TEXT_COMPARATORS, "address_is", "address_contains", "domain_is"];
 const SIZE_COMPARATORS: FilterComparator[] = ["greater_than", "less_than"];
 const UNIT_KEYS: Record<SizeUnit, "bytes" | "kb" | "mb"> = { "": "bytes", K: "kb", M: "mb" };
 const BODY_COMPARATORS: FilterComparator[] = ["contains", "not_contains"];
 const DELIVERED_COMPARATORS: FilterComparator[] = ["address_is", "domain_is", "contains"];
 const PLAIN_COMPARATORS = new Set<FilterComparator>(["contains", "is", "address_is", "domain_is"]);
+
+/** Joins which mail and what happens in the name a rule gets when none was typed. */
+const AUTO_NAME_ARROW = " → ";
+
+const MAX_AUTO_NAME = 200;
+
+type FilterTexts = ReturnType<typeof useTranslations<"settings.filters">>;
+
+/** Which mail a rule is for, as its automatic name starts: the first condition, and how many more there are. */
+function describeConditions(conditions: FilterCondition[], t: FilterTexts): string {
+  const [c] = conditions;
+  if (!c) return "";
+  const describe = (): string => {
+    const value = valueToInput(c.value);
+    if (c.field === "all") return t("condition_fields.all");
+    if (c.field === "attachment") return c.comparator === "has_any" ? t("editor.has_attachment") : `${t("editor.attachment_type")} ${value}`;
+    const field = c.field === "header" ? (c.headerName || t("condition_fields.header")) : t(`condition_fields.${c.field}`);
+    return PLAIN_COMPARATORS.has(c.comparator) ? `${field} ${value}` : `${field} ${t(`comparators.${c.comparator}`)} ${value}`;
+  };
+  return describe() + (conditions.length > 1 ? ` +${conditions.length - 1}` : "");
+}
+
+/**
+ * Whether a rule's name is the sentence the editor made of its conditions and
+ * actions. Only the conditions are compared: what follows the arrow names
+ * folders and tags, which may have been renamed since. A sentence saved in
+ * another language is known by the value it ends with.
+ */
+export function isAutomaticRuleName(rule: Pick<FilterRule, "name" | "conditions">, t: FilterTexts): boolean {
+  const start = describeConditions(rule.conditions, t);
+  if (!start) return false;
+  if (rule.name.startsWith((start + AUTO_NAME_ARROW).slice(0, MAX_AUTO_NAME))) return true;
+  const value = valueToInput(rule.conditions[0].value).trim();
+  if (!value || takesNoValue(rule.conditions[0])) return false;
+  const more = rule.conditions.length > 1 ? ` +${rule.conditions.length - 1}` : "";
+  return rule.name.includes(` ${value}${more}${AUTO_NAME_ARROW}`);
+}
 
 function kindOf(c: FilterCondition): ConditionKind {
   if (c.field === "attachment") return c.comparator === "has_type" ? "attachment_type" : "attachment_any";
@@ -129,29 +170,63 @@ function regexInvalid(c: FilterCondition): boolean {
 }
 
 function toPeriodInput(boundary: string | undefined): string {
-  if (!isPeriodBoundary(boundary)) return "";
-  const w = getWallClock(new Date(boundary), getEffectiveTimeZone());
-  const pad = (n: number, len = 2) => String(n).padStart(len, "0");
-  return `${pad(w.year, 4)}-${pad(w.month)}-${pad(w.day)}T${pad(w.hour)}:${pad(w.minute)}`;
+  return isPeriodBoundary(boundary) ? momentField(boundary, getEffectiveTimeZone()) : "";
 }
-
-const PERIOD_INPUT_MAX = "9999-12-31T23:59";
 
 function fromPeriodInput(value: string, saved: string | undefined): string | null | undefined {
   if (!value) return undefined;
-  if (saved !== undefined && value === toPeriodInput(saved)) return saved;
-  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(value);
-  if (!m) return null;
-  const [year, month, day, hour, minute, second] = m.slice(1).map((part) => Number(part ?? 0));
-  const moment = fromWallClock({ year, month, day, hour, minute, second }, getEffectiveTimeZone());
-  if (Number.isNaN(moment.getTime())) return null;
-  const boundary = moment.toISOString();
-  return isPeriodBoundary(boundary) ? boundary : null;
+  return fieldMoment(value, isPeriodBoundary(saved) ? saved : null, getEffectiveTimeZone());
 }
 
 const fieldClass =
   "px-2.5 py-1.5 text-sm rounded-md bg-muted border border-border text-foreground focus:outline-hidden transition-colors duration-150 hover:border-muted-foreground";
 const selectClass = cn(fieldClass, "cursor-pointer");
+
+/** The order action rows show in, whatever order they were added in. */
+const ACTION_ORDER: ChecklistKey[] = ["move", "copy", "tag", "markRead", "star", "forward", "keep", "reject", "discard"];
+
+/** The action label key under settings.filters.action_types. */
+const ACTION_LABEL: Record<ChecklistKey, string> = {
+  move: "move", copy: "copy", tag: "add_label", markRead: "mark_read", star: "star",
+  forward: "forward", keep: "keep", reject: "reject", discard: "discard",
+};
+
+/** What a new rule can start from: what should happen, and the condition it asks first. */
+type IntentId = "move" | "tag" | "star" | "read" | "forward" | "delete" | "other";
+const INTENTS: { id: IntentId; icon: AppIcon; field: ConditionKind }[] = [
+  { id: "move", icon: Folder, field: "from" },
+  { id: "tag", icon: Tag, field: "subject" },
+  { id: "star", icon: Star, field: "from" },
+  { id: "read", icon: MailOpen, field: "from" },
+  { id: "forward", icon: Forward, field: "from" },
+  { id: "delete", icon: Trash2, field: "from" },
+  { id: "other", icon: SlidersHorizontal, field: "from" },
+];
+
+function isOn(state: Checklist, key: ChecklistKey): boolean {
+  const value = state[key];
+  return typeof value === "boolean" ? value : value.on;
+}
+
+function startsComplete(rule: FilterRule): boolean {
+  const folded = foldStopAction(rule.actions, rule.stopProcessing);
+  return checklistProblem(checklistFromActions(folded.actions), folded.stopOnly) === null;
+}
+
+function withAction(state: Checklist, key: ChecklistKey, on: boolean): Checklist {
+  switch (key) {
+    case "markRead": case "star": case "keep": case "discard":
+      return { ...state, [key]: on };
+    case "tag":
+      return { ...state, tag: on ? { ...state.tag, on: true } : { on: false, ids: [] } };
+    case "move": case "copy":
+      return { ...state, [key]: { ...state[key], on } };
+    case "forward":
+      return { ...state, forward: { ...state.forward, on } };
+    case "reject":
+      return { ...state, reject: { ...state.reject, on } };
+  }
+}
 
 export function RuleEditor({
   rule,
@@ -181,13 +256,20 @@ export function RuleEditor({
   const { tagName } = useKeywordFormat();
 
   const start = rule ?? initialRule;
-  const [name, setName] = useState(start?.name || "");
+  // A new rule starts from what should happen; one that is there, or one
+  // handed in with its actions complete, opens as it is.
+  const [step, setStep] = useState<"pick" | "edit">(() => isEdit
+    || (!!initialRule && startsComplete(initialRule))
+    ? "edit" : "pick");
+  const [name, setName] = useState(start?.name && !isAutomaticRuleName(start, t) ? start.name : "");
   const [matchType, setMatchType] = useState<"all" | "any">(start?.matchType || "all");
   const [conditions, setConditions] = useState<FilterCondition[]>(
     start?.conditions.length ? [...start.conditions] : [{ field: "from", comparator: "contains", value: "" }],
   );
   const [folded] = useState(() => foldStopAction(start?.actions ?? [], start?.stopProcessing ?? false));
   const [checklist, setChecklist] = useState<Checklist>(() => checklistFromActions(folded.actions));
+  // The actions the rule has, one row each; the others are offered under "Add an action".
+  const [shown, setShown] = useState<ChecklistKey[]>(() => ACTION_ORDER.filter((key) => isOn(checklistFromActions(folded.actions), key)));
   const [stopProcessing, setStopProcessing] = useState(folded.stopProcessing);
   const [enabled, setEnabled] = useState(start?.enabled ?? true);
   const [includeSpam, setIncludeSpam] = useState(start?.includeSpam ?? false);
@@ -196,17 +278,22 @@ export function RuleEditor({
   const [periodOn, setPeriodOn] = useState(hadPeriod);
   const [periodStart, setPeriodStart] = useState(toPeriodInput(start?.activeFrom));
   const [periodEnd, setPeriodEnd] = useState(toPeriodInput(start?.activeUntil));
-  const periodStartRef = useRef<HTMLInputElement>(null);
-  const periodEndRef = useRef<HTMLInputElement>(null);
+  // Rarely changed: open when the rule already uses one of them. A rule
+  // that only stops has its one action there.
+  const [moreOpen, setMoreOpen] = useState(hadPeriod || !(start?.enabled ?? true) || folded.stopOnly);
   const firstValueRef = useRef<HTMLInputElement>(null);
+  const addActionRef = useRef<HTMLSelectElement>(null);
+  const focusAfterPick = useRef<"value" | "add" | null>(null);
 
   const draft = JSON.stringify([
     name, matchType, conditions, checklist, stopProcessing, enabled, includeSpam, applyTo, periodOn, periodStart, periodEnd,
   ]);
-  const [initialDraft] = useState(draft);
+  // What the choice of a new rule filled in is its starting point, not a change.
+  const [initialDraft, setInitialDraft] = useState(draft);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
   const dirty = draft !== initialDraft;
-  const { confirmDiscard, discardDialog } = useDiscardChanges();
-  const { dialogProps: trashDialogProps, confirm: confirmTrash } = useConfirmDialog();
+  const { confirmDiscard, askInRow, buttonRow } = useDiscardChanges(draft);
   const requestClose = useCallback(async () => {
     if (await confirmDiscard(dirty)) onClose();
   }, [confirmDiscard, dirty, onClose]);
@@ -256,6 +343,9 @@ export function RuleEditor({
   const forwardLocked = !checklist.forward.on && forwardLimit !== null && forwardCount + otherForwards >= forwardLimit;
 
   const validConditions = useMemo(() => conditions
+    // A value compares with one header line: a line break (a subject taken
+    // from a message) never matches, and the field can't show it.
+    .map((c) => ({ ...c, value: Array.isArray(c.value) ? c.value.map(singleLine) : singleLine(c.value ?? "") }))
     .map((c) => {
       if (takesNoValue(c) || c.field === "size" || typeof c.value !== "string" || usesRegex(c)) return c;
       return { ...c, value: inputToValue(c.value) };
@@ -270,14 +360,7 @@ export function RuleEditor({
   }, [folderIdFor, mailboxes]);
 
   const autoName = useMemo(() => {
-    const describe = (c: FilterCondition): string => {
-      const value = valueToInput(c.value);
-      if (c.field === "all") return t("condition_fields.all");
-      if (c.field === "attachment") return c.comparator === "has_any" ? tEditor("has_attachment") : `${tEditor("attachment_type")} ${value}`;
-      const field = c.field === "header" ? (c.headerName || t("condition_fields.header")) : t(`condition_fields.${c.field}`);
-      return PLAIN_COMPARATORS.has(c.comparator) ? `${field} ${value}` : `${field} ${t(`comparators.${c.comparator}`)} ${value}`;
-    };
-    const conds = validConditions.length > 0 ? describe(validConditions[0]) + (validConditions.length > 1 ? ` +${validConditions.length - 1}` : "") : "";
+    const conds = describeConditions(validConditions, t);
     const doing: string[] = [];
     if (checklist.markRead) doing.push(t("action_types.mark_read"));
     if (checklist.star) doing.push(t("action_types.star"));
@@ -288,15 +371,17 @@ export function RuleEditor({
     if (checklist.keep) doing.push(t("action_types.keep"));
     if (checklist.reject.on) doing.push(t("action_types.reject"));
     if (checklist.discard) doing.push(t("action_types.discard"));
-    const joined = [conds, doing.join(", ")].filter(Boolean).join(" → ");
-    return (joined || t("new_rule")).slice(0, 200);
-  }, [validConditions, checklist, folderLabel, t, tEditor, tagName]);
+    const joined = [conds, doing.join(", ")].filter(Boolean).join(AUTO_NAME_ARROW);
+    return (joined || t("new_rule")).slice(0, MAX_AUTO_NAME);
+  }, [validConditions, checklist, folderLabel, t, tagName]);
 
   const [showErrors, setShowErrors] = useState(false);
-  const [halfFilledPeriod, setHalfFilledPeriod] = useState(false);
+  const [periodIncomplete, setPeriodIncomplete] = useState({ start: false, end: false });
+  const halfFilledPeriod = periodIncomplete.start || periodIncomplete.end;
   const activeFrom = periodOn ? fromPeriodInput(periodStart, start?.activeFrom) : undefined;
   const activeUntil = periodOn ? fromPeriodInput(periodEnd, start?.activeUntil) : undefined;
-  const problem = checklistProblem(resolvedChecklist);
+  const stopOnly = folded.stopOnly && stopProcessing;
+  const problem = checklistProblem(resolvedChecklist, stopOnly);
 
   const withJunk = includesJunk({ actions, includeSpam: includeSpam && filing });
   const [preview, setPreview] = useState<{ key: string; result: RulePreview | null } | null>(null);
@@ -304,7 +389,7 @@ export function RuleEditor({
   // Mail that is already there no longer has its envelope, so a rule on
   // "Delivered to" is for new mail only: no preview, no Apply to.
   const newMailOnly = validConditions.some((c) => c.field === "delivered_to");
-  const previewKey = previewMatches && validConditions.length > 0 && !newMailOnly && !validConditions.some(regexInvalid) && activeFrom !== null && activeUntil !== null
+  const previewKey = step === "edit" && previewMatches && validConditions.length > 0 && !newMailOnly && !validConditions.some(regexInvalid) && activeFrom !== null && activeUntil !== null
     ? JSON.stringify([matchType, validConditions, withJunk, activeFrom ?? null, activeUntil ?? null])
     : null;
   const previewRef = useRef(previewMatches);
@@ -368,20 +453,19 @@ export function RuleEditor({
             : null,
   };
   const hasErrors = Object.values(errors).some(Boolean);
-  const shown = (error: string | null) => (showErrors ? error : null);
+  const shownError = (error: string | null) => (showErrors ? error : null);
   const valueMissing = (c: FilterCondition) =>
-    !!shown(errors.conditions) && validConditions.length === 0 && !takesNoValue(c) && isEmptyValue(c.value);
+    !!shownError(errors.conditions) && validConditions.length === 0 && !takesNoValue(c) && isEmptyValue(c.value);
   const headerInvalid = (c: FilterCondition) =>
-    !!shown(errors.conditions) && c.field === "header" && !isEmptyValue(c.value) && !isValidSieveHeaderName((c.headerName ?? "").trim());
-  const regexShown = (c: FilterCondition) => !!shown(errors.conditions) && (regexInvalid(c) || attachmentTypeInvalid(c));
-  const actionInvalid = (key: ChecklistKey) => !!shown(errors.actions) && problem === key;
+    !!shownError(errors.conditions) && c.field === "header" && !isEmptyValue(c.value) && !isValidSieveHeaderName((c.headerName ?? "").trim());
+  const regexShown = (c: FilterCondition) => !!shownError(errors.conditions) && (regexInvalid(c) || attachmentTypeInvalid(c));
+  const actionInvalid = (key: ChecklistKey) => !!shownError(errors.actions) && problem === key;
 
   const handleSave = async () => {
-    const halfFilled = periodOn &&
-      (!!periodStartRef.current?.validity.badInput || !!periodEndRef.current?.validity.badInput);
-    setHalfFilledPeriod(halfFilled);
-    if (halfFilled || hasErrors) {
+    if (hasErrors) {
       setShowErrors(true);
+      // A wrong date sits under More options: open it so the field can be seen.
+      if (errors.period) setMoreOpen(true);
       requestAnimationFrame(() => {
         document.querySelector<HTMLElement>('[data-rule-error="true"]')?.focus();
       });
@@ -391,7 +475,7 @@ export function RuleEditor({
     // first, with the preview's count (a lower bound when the scan stopped).
     if (effectiveApply !== "new" && actions.some((a) => a.type === "discard")) {
       const count = (effectiveApply === "folder" ? previewCurrent?.inFolder : previewCurrent?.total) ?? 0;
-      const confirmed = await confirmTrash({
+      const confirmed = await askInRow({
         title: tEditor("trash_title"),
         message: tEditor(partial ? "trash_confirm_partial" : "trash_confirm", { count }),
         confirmText: tEditor("trash_button"),
@@ -406,7 +490,7 @@ export function RuleEditor({
       enabled,
       matchType,
       conditions: validConditions,
-      actions,
+      actions: unfoldStopAction(actions, stopOnly),
       stopProcessing,
       includeSpam: includeSpam && filing ? true : undefined,
       activeFrom: activeFrom ?? undefined,
@@ -433,482 +517,597 @@ export function RuleEditor({
     return ids;
   }, [emailKeywords, checklist.tag.ids]);
 
-  const thenRow = (key: ChecklistKey, on: boolean, toggle: (on: boolean) => void, control?: ReactNode, below?: ReactNode) => {
-    const id = `rule-then-${key}`;
-    const disabled = blocked.has(key) || (key === "forward" && forwardLocked);
-    return (
-      <div key={key} className="py-1">
-        <div className="grid grid-cols-1 sm:grid-cols-[13rem_1fr] items-center gap-x-4 gap-y-1.5 min-h-9">
-          <label htmlFor={id} className={cn("flex items-center gap-2.5 text-sm", disabled ? "text-muted-foreground" : "text-foreground cursor-pointer")}>
-            <input
-              id={id}
-              type="checkbox"
-              checked={on}
-              disabled={disabled}
-              onChange={(e) => toggle(e.target.checked)}
-              className="rounded border-input disabled:opacity-50"
-            />
-            {t(`action_types.${{ markRead: "mark_read", tag: "add_label" }[key as string] ?? key}`)}
-          </label>
-          {control && <div className={cn("min-w-0", !on && "opacity-60 focus-within:opacity-100 hover:opacity-100")}>{control}</div>}
-        </div>
-        {below}
-      </div>
-    );
+  const trash = useMemo(() => mailboxes.find((m) => m.role === "trash" && !m.isShared), [mailboxes]);
+  const intents = INTENTS.filter((intent) => (intent.id !== "tag" || tagIds.length > 0)
+    && (intent.id !== "forward" || (!forwardUnavailable && !forwardLocked)));
+
+  // The choice fills in the action, and the condition it asks first unless
+  // the rule came with conditions (a rule made from a message).
+  const pickIntent = (id: IntentId, field: ConditionKind) => {
+    let next = emptyChecklist();
+    let keys: ChecklistKey[] = [];
+    switch (id) {
+      case "move": next = withAction(next, "move", true); keys = ["move"]; break;
+      case "tag": next = withAction(next, "tag", true); keys = ["tag"]; break;
+      case "star": next.star = true; keys = ["star"]; break;
+      case "read": next.markRead = true; keys = ["markRead"]; break;
+      case "forward": next = withAction(next, "forward", true); keys = ["forward"]; break;
+      case "delete":
+        // Into the Trash, where it can still be found; without one, the server drops it.
+        if (trash) {
+          next.move = { on: true, mailboxId: trash.id, value: mailboxPathMap.get(trash.id) ?? trash.name };
+          keys = ["move"];
+        } else {
+          next.discard = true;
+          keys = ["discard"];
+        }
+        break;
+      case "other": break;
+    }
+    setChecklist(next);
+    setShown(keys);
+    if (!start?.conditions.length) {
+      setConditions((prev) => prev.length === 1 && isEmptyValue(prev[0].value) && prev[0].field !== field
+        ? [withKind(prev[0], field, regexOffered)]
+        : prev);
+    }
+    focusAfterPick.current = id === "other" ? "add" : "value";
+    setStep("edit");
   };
 
-  const numberBadge = (n: number) => (
-    <span aria-hidden className="flex-shrink-0 w-7 h-7 rounded-full border border-border text-xs font-medium flex items-center justify-center text-muted-foreground">
-      {n}
-    </span>
-  );
+  useEffect(() => {
+    if (step !== "edit" || !focusAfterPick.current) return;
+    const target = focusAfterPick.current === "add" ? addActionRef.current : firstValueRef.current;
+    focusAfterPick.current = null;
+    setInitialDraft(draftRef.current);
+    target?.focus();
+  }, [step]);
 
-  return (
-    <>
+  const addAction = (key: ChecklistKey) => {
+    setChecklist((prev) => withAction(prev, key, true));
+    setShown((prev) => ACTION_ORDER.filter((k) => k === key || prev.includes(k)));
+  };
+  const removeAction = (key: ChecklistKey) => {
+    setChecklist((prev) => withAction(prev, key, false));
+    setShown((prev) => prev.filter((k) => k !== key));
+  };
+
+  const actionLabel = (key: ChecklistKey) => t(`action_types.${ACTION_LABEL[key]}`);
+  // "Keep in inbox" only for a rule that has it: anything else keeps the message anyway.
+  const addable = ACTION_ORDER.filter((key) => !shown.includes(key)
+    && (key !== "keep" || folded.actions.some((a) => a.type === "keep"))
+    && (key !== "tag" || tagIds.length > 0)
+    && (key !== "forward" || !forwardUnavailable));
+
+  const actionControl = (key: ChecklistKey): ReactNode => {
+    switch (key) {
+      case "tag":
+        return (
+          <div
+            className={cn("flex flex-wrap gap-1.5 rounded-md", actionInvalid("tag") && "ring-1 ring-destructive")}
+            role="group"
+            aria-label={tEditor("tags")}
+            data-rule-error={actionInvalid("tag")}
+            tabIndex={actionInvalid("tag") ? -1 : undefined}
+          >
+            {tagIds.map((id) => {
+              const chosen = checklist.tag.ids.includes(id);
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={chosen}
+                  onClick={() => {
+                    const ids = chosen ? checklist.tag.ids.filter((x) => x !== id) : [...checklist.tag.ids, id];
+                    update({ tag: { on: true, ids } });
+                  }}
+                  className={cn(
+                    "px-2.5 py-1 text-xs rounded-full border transition-colors duration-150",
+                    chosen ? "bg-primary text-primary-foreground border-primary" : "bg-muted border-border text-foreground hover:bg-accent",
+                  )}
+                >
+                  {tagName(id)}
+                </button>
+              );
+            })}
+          </div>
+        );
+      case "move":
+      case "copy":
+        return (
+          <>
+            <RuleFolderPicker
+              mailboxes={mailboxes}
+              value={folderIdFor(checklist[key])}
+              missingLabel={checklist[key].value || undefined}
+              onPick={(id) => update({ [key]: { on: true, mailboxId: id, value: mailboxPathMap.get(id) ?? "" } })}
+              invalid={actionInvalid(key)}
+              className="w-full"
+            />
+            {/* Once, under the first folder row. */}
+            {(key === "move" || !checklist.move.on) && (
+              <label className="flex items-center gap-2.5 mt-2 text-sm text-muted-foreground cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={includeSpam}
+                  onChange={(e) => setIncludeSpam(e.target.checked)}
+                  className="rounded border-input"
+                />
+                {t("include_spam")}
+              </label>
+            )}
+            {(key === "move" || !checklist.move.on) && !includeSpam && previewCurrent?.spamBypassed && (
+              <p className="mt-1.5 text-xs text-amber-600 dark:text-amber-400">{t("include_spam_hint")}</p>
+            )}
+          </>
+        );
+      case "forward":
+        return (
+          <>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+              <Input
+                value={checklist.forward.to}
+                onChange={(e) => update({ forward: { ...checklist.forward, to: e.target.value, on: true } })}
+                placeholder={t("forward_placeholder")}
+                aria-label={t("forward_to")}
+                title={tWords("filter_values_hint")}
+                aria-invalid={actionInvalid("forward")}
+                data-rule-error={actionInvalid("forward")}
+                className={cn("flex-1 min-w-[12rem]", actionInvalid("forward") && "border-destructive")}
+              />
+              <label className="flex items-center gap-1.5 text-sm text-foreground cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={checklist.forward.keepCopy}
+                  onChange={(e) => update({ forward: { ...checklist.forward, keepCopy: e.target.checked } })}
+                  className="rounded border-input"
+                />
+                {t("forward_keep_copy")}
+              </label>
+            </div>
+            {(forwardOverLimit || (forwardUnavailable && forwardCount > 0)) && (
+              <p className="mt-1.5 text-xs text-amber-600 dark:text-amber-400">
+                {forwardUnavailable ? t("forward_unavailable") : t("forward_limit", { count: forwardLimit ?? 0 })}
+              </p>
+            )}
+          </>
+        );
+      case "reject":
+        return (
+          <Input
+            value={checklist.reject.message}
+            onChange={(e) => update({ reject: { message: e.target.value, on: true } })}
+            placeholder={t("reject_placeholder")}
+            aria-label={t("reject_message")}
+            aria-invalid={actionInvalid("reject")}
+            data-rule-error={actionInvalid("reject")}
+            className={cn("w-full", actionInvalid("reject") && "border-destructive")}
+          />
+        );
+      default:
+        return null;
+    }
+  };
+
+  if (step === "pick") {
+    return (
       <Dialog
         isOpen
         onClose={() => void requestClose()}
-        dirty={dirty}
-        title={isEdit ? t("edit_rule") : t("new_rule")}
-        size="lg"
+        title={t("new_rule")}
+        description={tEditor("pick_question")}
+        size="full-on-phone"
         className="max-h-[90vh]"
-        initialFocus={firstValueRef}
-        footer={
-          <>
-            {applyOffered && (
-              <div className="basis-full flex flex-wrap items-center gap-2 text-sm text-foreground" data-testid="rule-apply-existing">
-                <span aria-hidden>{tEditor("apply_to")}</span>
-                <select
-                  value={effectiveApply}
-                  onChange={(e) => setApplyTo(e.target.value as ApplyScope)}
-                  className={cn(selectClass, "max-w-full min-w-0")}
-                  aria-label={tEditor("apply_to")}
-                >
-                  <option value="new">{tEditor("apply_new")}</option>
-                  {folderOffered && (
-                    <option value="folder" disabled={!folderUsable}>
-                      {applyLabel("apply_folder", counted(previewCurrent!.inFolder!), applyExistingFolder)}
-                    </option>
-                  )}
-                  <option value="all">{applyLabel("apply_all", counted(previewCurrent!.total))}</option>
-                </select>
-              </div>
-            )}
-            {isEdit && onDelete && (
-              <Button variant="ghost" className="me-auto text-destructive hover:text-destructive" onClick={onDelete}>
-                {t("delete_rule")}
-              </Button>
-            )}
-            <Button variant="outline" onClick={() => void requestClose()}>{t("cancel")}</Button>
-            <Button onClick={() => void handleSave()}>{t("save")}</Button>
-          </>
-        }
+        testId="rule-intents"
       >
-        <div className="pt-4 space-y-7">
-          <section>
-            <h3 className="flex flex-wrap items-center gap-2 text-base font-semibold text-foreground mb-3">
-              {tEditor("if")}
-              <select
-                value={matchType}
-                onChange={(e) => setMatchType(e.target.value as "all" | "any")}
-                className={cn(selectClass, "font-semibold")}
-                aria-label={tEditor("match_type")}
+        <ul className="divide-y divide-border -mx-2" aria-label={tEditor("pick_question")}>
+          {intents.map(({ id, icon: Icon, field }) => (
+            <li key={id}>
+              <button
+                type="button"
+                data-intent={id}
+                onClick={() => pickIntent(id, field)}
+                className="w-full flex items-center gap-4 px-2 py-3 text-start rounded-md hover:bg-muted"
               >
-                <option value="all">{tEditor("match_all")}</option>
-                <option value="any">{tEditor("match_any")}</option>
+                <Icon className="w-5 h-5 flex-shrink-0 text-muted-foreground" aria-hidden="true" />
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-medium text-foreground">{tEditor(`intent_${id}`)}</span>
+                  <span className="block text-xs text-muted-foreground">{tEditor(`intent_${id}_hint`)}</span>
+                </span>
+                <ChevronRight className="w-4 h-4 flex-shrink-0 text-muted-foreground" aria-hidden="true" />
+              </button>
+            </li>
+          ))}
+        </ul>
+        {/* No buttons here: only the question, when input was brought back to this step. */}
+        {buttonRow(null, "mt-2")}
+      </Dialog>
+    );
+  }
+
+  return (
+    <Dialog
+      isOpen
+      onClose={() => void requestClose()}
+      title={isEdit ? t("edit_rule") : t("new_rule")}
+      size="full-on-phone"
+      className="max-h-[90vh]"
+      initialFocus={shown.length === 0 ? addActionRef : firstValueRef}
+      testId="rule-editor"
+      footer={buttonRow(
+        <>
+          {applyOffered && (
+            <div className="basis-full flex flex-wrap items-center gap-2 text-sm text-foreground" data-testid="rule-apply-existing">
+              <span aria-hidden>{tEditor("apply_to")}</span>
+              <select
+                value={effectiveApply}
+                onChange={(e) => setApplyTo(e.target.value as ApplyScope)}
+                className={cn(selectClass, "max-w-full min-w-0")}
+                aria-label={tEditor("apply_to")}
+              >
+                <option value="new">{tEditor("apply_new")}</option>
+                {folderOffered && (
+                  <option value="folder" disabled={!folderUsable}>
+                    {applyLabel("apply_folder", counted(previewCurrent!.inFolder!), applyExistingFolder)}
+                  </option>
+                )}
+                <option value="all">{applyLabel("apply_all", counted(previewCurrent!.total))}</option>
               </select>
-              {tEditor("of_conditions")}
-            </h3>
-
-            {visibleSuggestions.length > 0 && (
-              <div className="flex flex-wrap gap-1.5 mb-3" role="group" aria-label={t("suggestions")}>
-                {visibleSuggestions.map((suggestion) => (
-                  <button
-                    key={suggestion.id}
-                    type="button"
-                    onClick={() => applySuggestion(suggestion)}
-                    className="inline-flex items-center gap-1 max-w-full px-2 py-1 text-xs rounded-full border border-border bg-muted hover:bg-accent text-foreground transition-colors duration-150"
-                  >
-                    <Plus className="w-3 h-3 flex-shrink-0" />
-                    <span className="truncate">{suggestion.label}</span>
-                  </button>
-                ))}
-              </div>
-            )}
-
-            <ol className="space-y-2">
-              {conditions.map((condition, index) => {
-                const kind = kindOf(condition);
-                const offered = comparatorsFor(kind, regexOffered || condition.comparator === "regex");
-                const comparators = offered.length > 0 && !offered.includes(condition.comparator) ? [...offered, condition.comparator] : offered;
-                const invalid = valueMissing(condition) || regexShown(condition);
-                const size = condition.field === "size" ? parseSize(valueToInput(condition.value)) : null;
+            </div>
+          )}
+          {isEdit && onDelete && (
+            <Button variant="ghost" className="me-auto text-destructive hover:text-destructive" onClick={onDelete}>
+              {t("delete_rule")}
+            </Button>
+          )}
+          {!isEdit && (
+            <Button variant="ghost" className="me-auto" onClick={() => setStep("pick")}>
+              <ArrowLeft className="w-4 h-4 me-2" />
+              {tEditor("back")}
+            </Button>
+          )}
+          <Button variant="outline" onClick={() => void requestClose()}>{t("cancel")}</Button>
+          <Button onClick={() => void handleSave()}>{t("save")}</Button>
+        </>,
+        DIALOG_FOOTER_QUESTION,
+      )}
+    >
+      <div className="pt-2 space-y-7">
+        <section aria-labelledby="rule-actions-heading">
+          <h3 id="rule-actions-heading" className="text-base font-semibold text-foreground mb-2">{tEditor("what_happens")}</h3>
+          {shown.length > 0 && (
+            <ul className="divide-y divide-border/60">
+              {shown.map((key) => {
+                const control = actionControl(key);
                 return (
-                  <li key={index} className="flex items-start gap-2">
-                    <div className="pt-0.5">{numberBadge(index + 1)}</div>
-                    <div className="flex flex-1 min-w-0 flex-wrap items-center gap-2">
-                      <select
-                        value={kind}
-                        onChange={(e) => updateCondition(index, withKind(condition, e.target.value as ConditionKind, regexOffered))}
-                        className={selectClass}
-                        aria-label={tEditor("condition_number", { number: index + 1 })}
-                      >
-                        {KINDS.map((k) => (
-                          <option key={k} value={k}>
-                            {k === "attachment_any" ? tEditor("has_attachment") : k === "attachment_type" ? tEditor("attachment_type") : t(`condition_fields.${k}`)}
-                          </option>
-                        ))}
-                      </select>
-
-                      {kind === "header" && (
-                        <Input
-                          value={condition.headerName || ""}
-                          onChange={(e) => updateCondition(index, { ...condition, headerName: e.target.value })}
-                          placeholder={t("header_name")}
-                          aria-label={t("header_name")}
-                          aria-invalid={headerInvalid(condition)}
-                          data-rule-error={headerInvalid(condition)}
-                          className={cn("w-32", headerInvalid(condition) && "border-destructive")}
-                        />
-                      )}
-
-                      {comparators.length > 0 && (
-                        <select
-                          value={condition.comparator}
-                          onChange={(e) => updateCondition(index, { ...condition, comparator: e.target.value as FilterComparator })}
-                          className={selectClass}
-                          aria-label={tEditor("comparison")}
-                        >
-                          {comparators.map((c) => (
-                            <option key={c} value={c}>{t(`comparators.${c}`)}</option>
-                          ))}
-                        </select>
-                      )}
-
-                      {size && (
-                        <div className="flex flex-1 min-w-[10rem] gap-2">
-                          <Input
-                            ref={index === 0 ? firstValueRef : undefined}
-                            type="number"
-                            min={0}
-                            value={size.amount}
-                            onChange={(e) => updateCondition(index, { ...condition, value: formatSize(e.target.value, size.unit) || e.target.value })}
-                            aria-label={t("condition_value")}
-                            aria-invalid={invalid}
-                            data-rule-error={invalid}
-                            className={cn("flex-1", invalid && "border-destructive")}
-                          />
-                          <select
-                            value={size.unit}
-                            onChange={(e) => updateCondition(index, { ...condition, value: formatSize(size.amount, e.target.value as SizeUnit) })}
-                            className={selectClass}
-                            aria-label={tEditor("size_unit")}
-                          >
-                            {(["", "K", "M"] as SizeUnit[]).map((u) => (
-                              <option key={u} value={u}>{tEditor(`size_units.${UNIT_KEYS[u]}`)}</option>
-                            ))}
-                          </select>
-                        </div>
-                      )}
-
-                      {!size && !takesNoValue(condition) && (
-                        <Input
-                          ref={index === 0 ? firstValueRef : undefined}
-                          value={valueToInput(condition.value)}
-                          onChange={(e) => updateCondition(index, { ...condition, value: e.target.value })}
-                          onBlur={(e) => {
-                            if (usesRegex(condition)) return;
-                            const parsed = inputToValue(e.target.value);
-                            if (JSON.stringify(parsed) !== JSON.stringify(condition.value)) updateCondition(index, { ...condition, value: parsed });
-                          }}
-                          placeholder={
-                            kind === "attachment_type"
-                              ? t("attachment_type_placeholder")
-                              : usesRegex(condition)
-                                ? t("regex_placeholder")
-                                : tWords("filter_value_placeholder")
-                          }
-                          title={usesRegex(condition) ? undefined : tWords("filter_values_hint")}
-                          aria-label={t("condition_value")}
-                          aria-invalid={invalid}
-                          aria-describedby={invalid ? "rule-conditions-error" : undefined}
-                          data-rule-error={invalid}
-                          className={cn("flex-1 min-w-[10rem]", invalid && "border-destructive")}
-                        />
-                      )}
-                      {takesNoValue(condition) && <div className="flex-1" />}
+                  <li key={key} className="flex items-start gap-2 py-2" data-action={key}>
+                    <div className="flex flex-1 min-w-0 flex-col gap-1.5 sm:flex-row sm:items-start sm:gap-4">
+                      <span className="text-sm text-foreground sm:w-44 sm:flex-shrink-0 sm:pt-1.5">{actionLabel(key)}</span>
+                      {control && <div className="min-w-0 flex-1">{control}</div>}
                     </div>
                     <IconButton
-                      label={t("remove_condition")}
-                      onClick={() => setConditions((prev) => prev.filter((_, i) => i !== index))}
-                      disabled={conditions.length <= 1}
-                      className="text-muted-foreground hover:text-destructive disabled:opacity-30"
+                      label={tEditor("remove_action", { action: actionLabel(key) })}
+                      onClick={() => removeAction(key)}
+                      className="text-muted-foreground hover:text-destructive"
                     >
                       <X />
                     </IconButton>
                   </li>
                 );
               })}
-            </ol>
-            <div className="flex flex-wrap items-center justify-between gap-2 mt-2 ms-9">
-              <button
-                type="button"
-                onClick={() => setConditions((prev) => [...prev, { field: "from", comparator: "contains", value: "" }])}
-                className="flex items-center gap-1 text-sm text-primary hover:underline"
+            </ul>
+          )}
+          {addable.length > 0 && (
+            <div className="mt-2">
+              <select
+                ref={addActionRef}
+                value=""
+                onChange={(e) => { if (e.target.value) addAction(e.target.value as ChecklistKey); }}
+                className={cn(selectClass, "text-primary")}
+                aria-label={tEditor("add_action")}
+                data-testid="rule-add-action"
+                data-rule-error={!!shownError(errors.actions) && problem === "none"}
               >
-                <Plus className="w-3.5 h-3.5" />
-                {t("add_condition")}
-              </button>
-              {/* One live region that stays, so a screen reader hears the count when it replaces "Looking…". */}
-              <div aria-live="polite" aria-atomic="true">
-              {newMailOnly && (
-                <span className="text-xs text-muted-foreground" data-testid="rule-new-mail-only">{tEditor("delivered_to_new_only")}</span>
-              )}
-              {previewKey && (
-                previewCurrent === undefined ? (
-                  <span className="text-xs text-muted-foreground">{tEditor("checking")}</span>
-                ) : previewCurrent && (
-                  <button
-                    type="button"
-                    aria-expanded={previewOpen}
-                    disabled={previewCurrent.items.length === 0}
-                    onClick={() => setPreviewOpen((open) => !open)}
-                    className="flex items-center gap-1 text-xs text-muted-foreground enabled:hover:text-foreground"
-                  >
-                    {tEditor(previewCurrent.complete ? "matching" : "matching_partial", { count: previewCurrent.total })}
-                    {previewCurrent.items.length > 0 && (
-                      <ChevronDown className={cn("w-3.5 h-3.5 transition-transform", previewOpen && "rotate-180")} />
-                    )}
-                  </button>
-                )
-              )}
-              </div>
-            </div>
-            {previewOpen && previewCurrent && previewCurrent.items.length > 0 && (
-              <ul className="mt-2 ms-9 max-h-56 overflow-y-auto rounded-md border border-border divide-y divide-border" data-testid="rule-preview">
-                {previewCurrent.items.map((item) => (
-                  <li key={item.id} className="flex items-baseline gap-3 px-3 py-1.5 text-sm">
-                    <span className="w-32 flex-shrink-0 truncate font-medium text-foreground" dir="auto">{item.from}</span>
-                    <span className="flex-1 min-w-0 truncate text-muted-foreground" dir="auto">{item.subject}</span>
-                    <span className="flex-shrink-0 text-xs text-muted-foreground tabular-nums">
-                      {item.receivedAt ? new Date(item.receivedAt).toLocaleDateString(locale, { month: "short", day: "numeric", year: "2-digit" }) : ""}
-                    </span>
-                  </li>
+                <option value="">{tEditor("add_action")}</option>
+                {addable.map((key) => (
+                  <option key={key} value={key} disabled={blocked.has(key) || (key === "forward" && forwardLocked)}>
+                    {actionLabel(key)}
+                  </option>
                 ))}
-              </ul>
-            )}
-            <FieldError id="rule-conditions-error" text={shown(errors.conditions)} />
-          </section>
+              </select>
+            </div>
+          )}
+          <FieldError id="rule-actions-error" text={shownError(errors.actions)} />
+        </section>
 
-          <section>
-            <h3 className="text-base font-semibold text-foreground mb-2">{t("then")}</h3>
-            <div className="divide-y divide-border/50">
-              {thenRow("markRead", checklist.markRead, (on) => update({ markRead: on }))}
-              {thenRow("star", checklist.star, (on) => update({ star: on }))}
-              {(tagIds.length > 0 || checklist.tag.on) && thenRow(
-                "tag",
-                checklist.tag.on,
-                (on) => update({ tag: { ...checklist.tag, on } }),
-                <div
-                  className={cn("flex flex-wrap gap-1.5 rounded-md", actionInvalid("tag") && "ring-1 ring-destructive")}
-                  role="group"
-                  aria-label={tEditor("tags")}
-                  data-rule-error={actionInvalid("tag")}
-                  tabIndex={actionInvalid("tag") ? -1 : undefined}
+        <section aria-labelledby="rule-conditions-heading">
+          <h3 id="rule-conditions-heading" className="text-base font-semibold text-foreground mb-2">{tEditor("which_mail")}</h3>
+          {/* Whether all or any must apply only counts once there are several. */}
+          {conditions.length > 1 && (
+            <p className="flex flex-wrap items-center gap-2 text-sm text-foreground mb-3">
+              {tEditor("if")}
+              <select
+                value={matchType}
+                onChange={(e) => setMatchType(e.target.value as "all" | "any")}
+                className={selectClass}
+                aria-label={tEditor("match_type")}
+              >
+                <option value="all">{tEditor("match_all")}</option>
+                <option value="any">{tEditor("match_any")}</option>
+              </select>
+              {tEditor("of_conditions")}
+            </p>
+          )}
+
+          {visibleSuggestions.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 mb-3" role="group" aria-label={t("suggestions")}>
+              {visibleSuggestions.map((suggestion) => (
+                <button
+                  key={suggestion.id}
+                  type="button"
+                  onClick={() => applySuggestion(suggestion)}
+                  className="inline-flex items-center gap-1 max-w-full px-2 py-1 text-xs rounded-full border border-border bg-muted hover:bg-accent text-foreground transition-colors duration-150"
                 >
-                  {tagIds.map((id) => {
-                    const chosen = checklist.tag.ids.includes(id);
-                    return (
-                      <button
-                        key={id}
-                        type="button"
-                        aria-pressed={chosen}
-                        onClick={() => {
-                          const ids = chosen ? checklist.tag.ids.filter((x) => x !== id) : [...checklist.tag.ids, id];
-                          update({ tag: { on: ids.length > 0, ids } });
-                        }}
-                        className={cn(
-                          "px-2.5 py-1 text-xs rounded-full border transition-colors duration-150",
-                          chosen ? "bg-primary text-primary-foreground border-primary" : "bg-muted border-border text-foreground hover:bg-accent",
-                        )}
+                  <Plus className="w-3 h-3 flex-shrink-0" />
+                  <span className="truncate">{suggestion.label}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          <ul className="space-y-2">
+            {conditions.map((condition, index) => {
+              const kind = kindOf(condition);
+              const offered = comparatorsFor(kind, regexOffered || condition.comparator === "regex");
+              const comparators = offered.length > 0 && !offered.includes(condition.comparator) ? [...offered, condition.comparator] : offered;
+              const invalid = valueMissing(condition) || regexShown(condition);
+              const size = condition.field === "size" ? parseSize(valueToInput(condition.value)) : null;
+              return (
+                <li key={index} className="flex items-start gap-2">
+                  <div className="flex flex-1 min-w-0 flex-wrap items-center gap-2">
+                    <select
+                      value={kind}
+                      onChange={(e) => updateCondition(index, withKind(condition, e.target.value as ConditionKind, regexOffered))}
+                      className={selectClass}
+                      aria-label={tEditor("condition_number", { number: index + 1 })}
+                    >
+                      {KINDS.map((k) => (
+                        <option key={k} value={k}>
+                          {k === "attachment_any" ? tEditor("has_attachment") : k === "attachment_type" ? tEditor("attachment_type") : t(`condition_fields.${k}`)}
+                        </option>
+                      ))}
+                    </select>
+
+                    {kind === "header" && (
+                      <Input
+                        value={condition.headerName || ""}
+                        onChange={(e) => updateCondition(index, { ...condition, headerName: e.target.value })}
+                        placeholder={t("header_name")}
+                        aria-label={t("header_name")}
+                        aria-invalid={headerInvalid(condition)}
+                        data-rule-error={headerInvalid(condition)}
+                        className={cn("w-32", headerInvalid(condition) && "border-destructive")}
+                      />
+                    )}
+
+                    {comparators.length > 0 && (
+                      <select
+                        value={condition.comparator}
+                        onChange={(e) => updateCondition(index, { ...condition, comparator: e.target.value as FilterComparator })}
+                        className={selectClass}
+                        aria-label={tEditor("comparison")}
                       >
-                        {tagName(id)}
-                      </button>
-                    );
-                  })}
-                </div>,
-              )}
-              {thenRow(
-                "move",
-                checklist.move.on,
-                (on) => update({ move: { ...checklist.move, on } }),
-                <RuleFolderPicker
-                  mailboxes={mailboxes}
-                  value={folderIdFor(checklist.move)}
-                  missingLabel={checklist.move.value || undefined}
-                  onPick={(id) => update({ move: { on: !blocked.has("move"), mailboxId: id, value: mailboxPathMap.get(id) ?? "" } })}
-                  invalid={actionInvalid("move")}
-                  className="w-full"
-                />,
-              )}
-              {thenRow(
-                "copy",
-                checklist.copy.on,
-                (on) => update({ copy: { ...checklist.copy, on } }),
-                <RuleFolderPicker
-                  mailboxes={mailboxes}
-                  value={folderIdFor(checklist.copy)}
-                  missingLabel={checklist.copy.value || undefined}
-                  onPick={(id) => update({ copy: { on: !blocked.has("copy"), mailboxId: id, value: mailboxPathMap.get(id) ?? "" } })}
-                  invalid={actionInvalid("copy")}
-                  className="w-full"
-                />,
-                filing && (
-                  <label className="flex items-center gap-2.5 mt-1.5 text-sm text-muted-foreground cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={includeSpam}
-                      onChange={(e) => setIncludeSpam(e.target.checked)}
-                      className="rounded border-input"
-                    />
-                    {t("include_spam")}
-                  </label>
-                ),
-              )}
-              {(!forwardUnavailable || checklist.forward.on) && thenRow(
-                "forward",
-                checklist.forward.on,
-                (on) => update({ forward: { ...checklist.forward, on } }),
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-                  <Input
-                    value={checklist.forward.to}
-                    onChange={(e) => update({ forward: { ...checklist.forward, to: e.target.value, on: !forwardLocked && e.target.value.trim() ? true : checklist.forward.on } })}
-                    placeholder={t("forward_placeholder")}
-                    aria-label={t("forward_to")}
-                    title={tWords("filter_values_hint")}
-                    aria-invalid={actionInvalid("forward")}
-                    data-rule-error={actionInvalid("forward")}
-                    className={cn("flex-1 min-w-[12rem]", actionInvalid("forward") && "border-destructive")}
-                  />
-                  <label className="flex items-center gap-1.5 text-sm text-foreground cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={checklist.forward.keepCopy}
-                      onChange={(e) => update({ forward: { ...checklist.forward, keepCopy: e.target.checked } })}
-                      className="rounded border-input"
-                    />
-                    {t("forward_keep_copy")}
-                  </label>
-                </div>,
-                (forwardOverLimit || (forwardUnavailable && forwardCount > 0)) && (
-                  <p className="mt-1.5 text-xs text-amber-600 dark:text-amber-400">
-                    {forwardUnavailable ? t("forward_unavailable") : t("forward_limit", { count: forwardLimit ?? 0 })}
-                  </p>
-                ),
-              )}
-              {(folded.actions.some((a) => a.type === "keep") || checklist.keep) && thenRow("keep", checklist.keep, (on) => update({ keep: on }))}
-              {thenRow(
-                "reject",
-                checklist.reject.on,
-                (on) => update({ reject: { ...checklist.reject, on } }),
-                <Input
-                  value={checklist.reject.message}
-                  onChange={(e) => update({ reject: { message: e.target.value, on: !blocked.has("reject") && (e.target.value.trim() ? true : checklist.reject.on) } })}
-                  disabled={blocked.has("reject")}
-                  placeholder={t("reject_placeholder")}
-                  aria-label={t("reject_message")}
-                  aria-invalid={actionInvalid("reject")}
-                  data-rule-error={actionInvalid("reject")}
-                  className={cn("w-full", actionInvalid("reject") && "border-destructive")}
-                />,
-              )}
-              {thenRow("discard", checklist.discard, (on) => update({ discard: on }))}
-              <div className="py-1">
-                <label className="flex items-center gap-2.5 min-h-9 text-sm text-foreground cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={!stopProcessing}
-                    onChange={(e) => setStopProcessing(!e.target.checked)}
-                    className="rounded border-input"
-                  />
-                  {tEditor("continue_rules")}
-                </label>
-              </div>
-            </div>
-            <FieldError id="rule-actions-error" text={shown(errors.actions)} />
-          </section>
+                        {comparators.map((c) => (
+                          <option key={c} value={c}>{t(`comparators.${c}`)}</option>
+                        ))}
+                      </select>
+                    )}
 
-          <section className="space-y-4">
-            <div>
-              <label htmlFor="rule-name" className="text-sm font-medium mb-1 block text-foreground">{t("rule_name")}</label>
-              <Input
-                id="rule-name"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder={autoName}
-                maxLength={200}
-              />
-            </div>
+                    {size && (
+                      <div className="flex flex-1 min-w-[10rem] gap-2">
+                        <Input
+                          ref={index === 0 ? firstValueRef : undefined}
+                          type="number"
+                          min={0}
+                          value={size.amount}
+                          onChange={(e) => updateCondition(index, { ...condition, value: formatSize(e.target.value, size.unit) || e.target.value })}
+                          aria-label={t("condition_value")}
+                          aria-invalid={invalid}
+                          data-rule-error={invalid}
+                          className={cn("flex-1", invalid && "border-destructive")}
+                        />
+                        <select
+                          value={size.unit}
+                          onChange={(e) => updateCondition(index, { ...condition, value: formatSize(size.amount, e.target.value as SizeUnit) })}
+                          className={selectClass}
+                          aria-label={tEditor("size_unit")}
+                        >
+                          {(["", "K", "M"] as SizeUnit[]).map((u) => (
+                            <option key={u} value={u}>{tEditor(`size_units.${UNIT_KEYS[u]}`)}</option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
 
-            {(periodsSupported || hadPeriod) && (
-              <div>
-                <label className="flex items-center gap-2.5 text-sm text-foreground cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={periodOn}
-                    onChange={(e) => setPeriodOn(e.target.checked)}
-                    className="rounded border-input"
-                  />
-                  {t("period_toggle")}
-                </label>
-                {periodOn && (
-                  <div className="mt-2 ms-6 space-y-2">
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                      <label className="flex items-center gap-2 text-sm text-muted-foreground">
-                        {t("period_start")}
-                        <input
-                          ref={periodStartRef}
-                          type="datetime-local"
-                          max={PERIOD_INPUT_MAX}
-                          value={periodStart}
-                          onChange={(e) => { setPeriodStart(e.target.value); setHalfFilledPeriod(false); }}
-                          className={fieldClass}
-                        />
-                      </label>
-                      <label className="flex items-center gap-2 text-sm text-muted-foreground">
-                        {t("period_end")}
-                        <input
-                          ref={periodEndRef}
-                          type="datetime-local"
-                          max={PERIOD_INPUT_MAX}
-                          value={periodEnd}
-                          onChange={(e) => { setPeriodEnd(e.target.value); setHalfFilledPeriod(false); }}
-                          className={fieldClass}
-                        />
-                      </label>
-                    </div>
-                    <p className="text-xs text-muted-foreground">{t("period_hint")}</p>
-                    <FieldError text={shown(errors.period)} />
+                    {!size && !takesNoValue(condition) && (
+                      <Input
+                        ref={index === 0 ? firstValueRef : undefined}
+                        value={valueToInput(condition.value)}
+                        onChange={(e) => updateCondition(index, { ...condition, value: e.target.value })}
+                        onBlur={(e) => {
+                          if (usesRegex(condition)) return;
+                          const parsed = inputToValue(e.target.value);
+                          if (JSON.stringify(parsed) !== JSON.stringify(condition.value)) updateCondition(index, { ...condition, value: parsed });
+                        }}
+                        placeholder={
+                          kind === "attachment_type"
+                            ? t("attachment_type_placeholder")
+                            : usesRegex(condition)
+                              ? t("regex_placeholder")
+                              : tWords("filter_value_placeholder")
+                        }
+                        title={usesRegex(condition) ? undefined : tWords("filter_values_hint")}
+                        aria-label={t("condition_value")}
+                        aria-invalid={invalid}
+                        aria-describedby={invalid ? "rule-conditions-error" : undefined}
+                        data-rule-error={invalid}
+                        className={cn("flex-1 min-w-[10rem]", invalid && "border-destructive")}
+                      />
+                    )}
+                    {takesNoValue(condition) && <div className="flex-1" />}
                   </div>
-                )}
-              </div>
+                  <IconButton
+                    label={t("remove_condition")}
+                    onClick={() => setConditions((prev) => prev.filter((_, i) => i !== index))}
+                    disabled={conditions.length <= 1}
+                    className="text-muted-foreground hover:text-destructive disabled:opacity-30"
+                  >
+                    <X />
+                  </IconButton>
+                </li>
+              );
+            })}
+          </ul>
+          <div className="flex flex-wrap items-center justify-between gap-2 mt-2">
+            <button
+              type="button"
+              onClick={() => setConditions((prev) => [...prev, { field: "from", comparator: "contains", value: "" }])}
+              className="flex items-center gap-1 text-sm text-primary hover:underline"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              {t("add_condition")}
+            </button>
+            {/* One live region that stays, so a screen reader hears the count when it replaces "Looking…". */}
+            <div aria-live="polite" aria-atomic="true">
+            {newMailOnly && (
+              <span className="text-xs text-muted-foreground" data-testid="rule-new-mail-only">{tEditor("delivered_to_new_only")}</span>
             )}
+            {previewKey && (
+              previewCurrent === undefined ? (
+                <span className="text-xs text-muted-foreground">{tEditor("checking")}</span>
+              ) : previewCurrent && (
+                <button
+                  type="button"
+                  aria-expanded={previewOpen}
+                  disabled={previewCurrent.items.length === 0}
+                  onClick={() => setPreviewOpen((open) => !open)}
+                  className="flex items-center gap-1 text-xs text-muted-foreground enabled:hover:text-foreground"
+                >
+                  {tEditor(previewCurrent.complete ? "matching" : "matching_partial", { count: previewCurrent.total })}
+                  {previewCurrent.items.length > 0 && (
+                    <ChevronDown className={cn("w-3.5 h-3.5 transition-transform", previewOpen && "rotate-180")} />
+                  )}
+                </button>
+              )
+            )}
+            </div>
+          </div>
+          {previewOpen && previewCurrent && previewCurrent.items.length > 0 && (
+            <ul className="mt-2 max-h-56 overflow-y-auto rounded-md border border-border divide-y divide-border" data-testid="rule-preview">
+              {previewCurrent.items.map((item) => (
+                <li key={item.id} className="flex items-baseline gap-3 px-3 py-1.5 text-sm">
+                  <span className="w-32 flex-shrink-0 truncate font-medium text-foreground" dir="auto">{item.from}</span>
+                  <span className="flex-1 min-w-0 truncate text-muted-foreground" dir="auto">{item.subject}</span>
+                  <span className="flex-shrink-0 text-xs text-muted-foreground tabular-nums">
+                    {item.receivedAt ? new Date(item.receivedAt).toLocaleDateString(locale, { month: "short", day: "numeric", year: "2-digit" }) : ""}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+          <FieldError id="rule-conditions-error" text={shownError(errors.conditions)} />
+        </section>
 
-            <label className="flex items-center gap-2.5 text-sm text-foreground cursor-pointer">
-              <input
-                type="checkbox"
-                checked={!enabled}
-                onChange={(e) => setEnabled(!e.target.checked)}
-                className="rounded border-input"
-              />
-              {tEditor("skip_rule")}
-            </label>
-          </section>
-        </div>
-      </Dialog>
-      {discardDialog}
-      <ConfirmDialog {...trashDialogProps} />
-    </>
+        <section className="space-y-3">
+          <div>
+            <label htmlFor="rule-name" className="text-sm font-medium mb-1 block text-foreground">{t("rule_name")}</label>
+            <Input
+              id="rule-name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder={autoName}
+              maxLength={200}
+            />
+          </div>
+
+          <button
+            type="button"
+            aria-expanded={moreOpen}
+            aria-controls="rule-more-options"
+            onClick={() => setMoreOpen((open) => !open)}
+            className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
+          >
+            <ChevronDown className={cn("w-4 h-4 transition-transform", moreOpen && "rotate-180")} aria-hidden="true" />
+            {tEditor("more_options")}
+          </button>
+          <div id="rule-more-options" hidden={!moreOpen} className="space-y-3 ps-5">
+              <label className="flex items-center gap-2.5 text-sm text-foreground cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={!stopProcessing}
+                  onChange={(e) => setStopProcessing(!e.target.checked)}
+                  className="rounded border-input"
+                />
+                {tEditor("continue_rules")}
+              </label>
+
+              {(periodsSupported || hadPeriod) && (
+                <div>
+                  <label className="flex items-center gap-2.5 text-sm text-foreground cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={periodOn}
+                      onChange={(e) => setPeriodOn(e.target.checked)}
+                      className="rounded border-input"
+                    />
+                    {t("period_toggle")}
+                  </label>
+                  {periodOn && (
+                    <div className="mt-2 ms-6 space-y-2">
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                        <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+                          {t("period_start")}
+                          <DateTimeField
+                            aria-label={t("period_start")}
+                            value={periodStart}
+                            defaultTime="00:00"
+                            onChange={setPeriodStart}
+                            onIncompleteChange={(start) => setPeriodIncomplete((was) => ({ ...was, start }))}
+                            className="text-foreground"
+                          />
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+                          {t("period_end")}
+                          <DateTimeField
+                            aria-label={t("period_end")}
+                            value={periodEnd}
+                            defaultTime="23:59"
+                            onChange={setPeriodEnd}
+                            onIncompleteChange={(end) => setPeriodIncomplete((was) => ({ ...was, end }))}
+                            className="text-foreground"
+                          />
+                        </div>
+                      </div>
+                      <p className="text-xs text-muted-foreground">{t("period_hint")}</p>
+                      <FieldError text={shownError(errors.period)} />
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <label className="flex items-center gap-2.5 text-sm text-foreground cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={!enabled}
+                  onChange={(e) => setEnabled(!e.target.checked)}
+                  className="rounded border-input"
+                />
+                {tEditor("skip_rule")}
+              </label>
+            </div>
+        </section>
+      </div>
+    </Dialog>
   );
 }
 

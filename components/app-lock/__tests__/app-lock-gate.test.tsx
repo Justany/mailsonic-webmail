@@ -2,7 +2,7 @@ import { act, useEffect, type ReactNode } from "react";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToPipeableStream } from "react-dom/server";
-import { hydrateRoot, type Root } from "react-dom/client";
+import { hydrateRoot, createRoot, type Root } from "react-dom/client";
 
 /**
  * The gate against real React: the server's stream, then hydration. The controller is
@@ -32,21 +32,51 @@ const lock = vi.hoisted(() => {
       held?.release();
     },
     listeners,
+    /** The controller's "a lock fell back to older encryption" notice, due once. */
+    classicalNotice: false,
+    noticeShown: 0,
+    toasts: [] as string[],
+    onBoot: null as (() => void) | null,
+    started: 0,
   };
   return state;
 });
 
+vi.mock("@/stores/toast-store", () => ({
+  toast: {
+    info: (message: string) => {
+      lock.toasts.push(message);
+    },
+  },
+}));
+
 vi.mock("@/lib/app-lock/controller", () => ({
   appLockHold: () => lock.hold?.promise ?? null,
-  bootAppLock: () => {},
+  bootAppLock: () => {
+    const run = lock.onBoot;
+    lock.onBoot = null;
+    run?.();
+  },
   getAppLockPhase: () => lock.phase,
   recheckAppLockSetup: () => {},
-  startAppLock: () => () => {},
+  startAppLock: () => {
+    lock.started += 1;
+    return () => {};
+  },
   subscribeAppLockPhase: (listener: () => void) => {
     lock.listeners.add(listener);
     return () => lock.listeners.delete(listener);
   },
   takeDraftsSavedNotice: () => false,
+  takeDocumentUnconfirmedNotice: () => false,
+  takeClassicalSealNotice: () => {
+    const due = lock.classicalNotice;
+    lock.classicalNotice = false;
+    return due;
+  },
+  classicalSealNoticeShown: async () => {
+    lock.noticeShown += 1;
+  },
 }));
 vi.mock("../lock-screen", () => ({
   LockScreen: ({ phase }: { phase: string }) => <div data-testid="lock-screen">{phase}</div>,
@@ -117,6 +147,11 @@ beforeEach(() => {
   lock.phase = "open";
   lock.hold = null;
   lock.listeners.clear();
+  lock.classicalNotice = false;
+  lock.noticeShown = 0;
+  lock.toasts = [];
+  lock.onBoot = null;
+  lock.started = 0;
   effects = 0;
   recoverable = [];
 });
@@ -186,6 +221,21 @@ describe("while the lock holds", () => {
     expect(recoverable).toEqual([]);
   });
 
+  it("an unlock after a lock that fell back to older encryption says so once, and only then is it forgotten", async () => {
+    const html = await serverHtml();
+    lock.phase = "locked";
+    lock.takeHold();
+    await hydrate(html);
+    lock.classicalNotice = true;
+    expect(lock.noticeShown).toBe(0);
+    await act(async () => lock.open());
+    expect(lock.toasts).toEqual(["classical_notice"]);
+    expect(lock.noticeShown).toBe(1);
+    await act(async () => lock.setPhase("locked"));
+    await act(async () => lock.setPhase("open"));
+    expect(lock.toasts).toEqual(["classical_notice"]);
+  });
+
   it("a phase change shows on the lock screen and leaves the held app alone", async () => {
     const html = await serverHtml();
     lock.phase = "checking";
@@ -223,5 +273,214 @@ describe("once it has hydrated", () => {
     await act(async () => lock.setPhase("locked-stay"));
     expect(container.querySelector('[data-testid="app"]')).toBeNull();
     expect(lockScreen()?.textContent).toBe("locked-stay");
+  });
+});
+
+/**
+ * What the service worker hears (public/sw.js shows push notifications by it). With no lock
+ * the controller, which tells it otherwise, never runs.
+ */
+describe("what the service worker is told about the lock", () => {
+  const NO_VAULT = "__bulwarkNoAppLockVault";
+  const page = window as unknown as Record<string, unknown>;
+  let told: unknown[] = [];
+  let workers: EventTarget & { controller: unknown; ready?: Promise<unknown> };
+  const worker = { postMessage: (message: { type: string; state: string; at: number }) => told.push([message.type, message.state, typeof message.at]) };
+  const off = ["app-lock", "off", "number"];
+
+  beforeEach(() => {
+    told = [];
+    page[NO_VAULT] = true;
+    workers = Object.assign(new EventTarget(), { controller: worker });
+    Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: workers });
+  });
+  afterEach(() => {
+    delete page[NO_VAULT];
+    delete (navigator as { serviceWorker?: unknown }).serviceWorker;
+    localStorage.clear();
+    vi.doUnmock("@/lib/app-lock/policy");
+  });
+
+  const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  async function open(): Promise<void> {
+    vi.resetModules();
+    const { AppLockGate: FreshAppLockGate } = await import("../app-lock-gate");
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    await act(async () => {
+      root = createRoot(container);
+      root.render(<FreshAppLockGate><App /></FreshAppLockGate>);
+    });
+    await settle();
+  }
+  const newWorker = () => act(async () => { workers.dispatchEvent(new Event("controllerchange")); });
+  const turnOn = () => localStorage.setItem("bulwark-app-lock", JSON.stringify({ on: true, locked: false }));
+
+  it("is off when none is set, without loading the lock's code, and says so to a new worker too", async () => {
+    await open();
+    expect(told).toEqual([off]);
+    await newWorker();
+    expect(told).toEqual([off, off]);
+    expect(lock.started).toBe(0);
+    await act(async () => root?.unmount());
+    root = null;
+    await newWorker();
+    expect(told).toHaveLength(2);
+  });
+
+  it("is off for a worker that only gets ready later, unless a lock was turned on by then", async () => {
+    for (const on of [false, true]) {
+      told = [];
+      let ready: () => void = () => {};
+      workers = Object.assign(new EventTarget(), { controller: null, ready: new Promise((resolve) => { ready = () => resolve({ active: worker }); }) });
+      Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: workers });
+      await open();
+      expect(told).toEqual([]);
+      if (on) turnOn();
+      ready();
+      await settle();
+      expect(told).toEqual(on ? [] : [off]);
+      await act(async () => root?.unmount());
+      root = null;
+    }
+  });
+
+  it("carries the time from before the look at the lock, so a lock turned on meanwhile is the later word", async () => {
+    await open();
+    let clock = 1_000;
+    const read = Storage.prototype.getItem;
+    const now = vi.spyOn(Date, "now").mockImplementation(() => clock);
+    const look = vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (this: Storage, key: string) {
+      if (key === "bulwark-app-lock") clock += 1;
+      return read.call(this, key);
+    });
+    const post = vi.spyOn(worker, "postMessage");
+    try {
+      workers.dispatchEvent(new Event("controllerchange"));
+      expect(clock).toBeGreaterThan(1_000);
+      expect(post).toHaveBeenCalledExactlyOnceWith({ type: "app-lock", state: "off", at: 1_000 });
+    } finally {
+      for (const spy of [now, look, post]) spy.mockRestore();
+    }
+  });
+
+  it("is left to the lock's code with a lock on", async () => {
+    turnOn();
+    await open();
+    await newWorker();
+    expect(told).toEqual([]);
+    expect(lock.started).toBe(1);
+  });
+
+  it("is left to the lock's code with a lock required", async () => {
+    vi.doMock("@/lib/app-lock/policy", () => ({ appLockRequired: () => true }));
+    await open();
+    await newWorker();
+    expect(told).toEqual([]);
+    expect(lock.started).toBe(1);
+  });
+
+  it("is left to the lock's code once another tab turned the lock on, also after it is off again", async () => {
+    await open();
+    told = [];
+    turnOn();
+    await newWorker();
+    expect(told).toEqual([]);
+    await act(async () => { window.dispatchEvent(new StorageEvent("storage", { key: "bulwark-app-lock" })); });
+    await settle();
+    expect(lock.started).toBe(1);
+    localStorage.clear();
+    await newWorker();
+    expect(told).toEqual([]);
+  });
+
+  it("is said by the lock's code when that was loaded before the head script knew", async () => {
+    delete page[NO_VAULT];
+    vi.resetModules();
+    const { AppLockGate: FreshAppLockGate } = await import("../app-lock-gate");
+    function HeadScriptAnswers() {
+      page[NO_VAULT] = true;
+      return null;
+    }
+    await act(async () => {
+      root = createRoot(document.body.appendChild(document.createElement("div")));
+      root.render(<><FreshAppLockGate><App /></FreshAppLockGate><HeadScriptAnswers /></>);
+    });
+    await settle();
+    expect(lock.started).toBe(1);
+    expect(told).toEqual([]);
+  });
+});
+
+describe("client-side navigation into the gate (soft nav from /admin)", () => {
+  afterEach(() => {
+    vi.doUnmock("@/lib/desktop/bridge");
+  });
+
+  async function mountFreshGate(): Promise<HTMLElement> {
+    vi.resetModules();
+    vi.doMock("@/lib/desktop/bridge", () => ({ isDesktopApp: () => true }));
+    const { AppLockGate: FreshAppLockGate } = await import("../app-lock-gate");
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    await act(async () => {
+      root = createRoot(container);
+      root.render(<FreshAppLockGate><App /></FreshAppLockGate>);
+    });
+    // Allow dynamic import of controller to settle and re-render subscribers.
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    return container;
+  }
+
+  it("renders the app when controller resolves open with no hold", async () => {
+    const container = await mountFreshGate();
+    expect(container.querySelector('[data-testid="app"]')).not.toBeNull();
+    expect(lockScreen()).toBeNull();
+    expect(effects).toBe(1);
+  });
+
+  it("holds while checking and renders the app once unlocked", async () => {
+    lock.onBoot = () => {
+      lock.phase = "checking";
+      lock.takeHold();
+    };
+    const container = await mountFreshGate();
+    expect(container.querySelector('[data-testid="app"]')).toBeNull();
+    expect(lockScreen()).toBeNull();
+    await act(async () => lock.open());
+    expect(container.querySelector('[data-testid="app"]')).not.toBeNull();
+    expect(lockScreen()).toBeNull();
+    expect(effects).toBe(1);
+  });
+
+  it("shows the lock screen when locked and renders the app after unlocking", async () => {
+    lock.onBoot = () => {
+      lock.phase = "locked";
+      lock.takeHold();
+    };
+    const container = await mountFreshGate();
+    expect(container.querySelector('[data-testid="app"]')).toBeNull();
+    expect(lockScreen()?.textContent).toBe("locked");
+    await act(async () => lock.open());
+    expect(lockScreen()).toBeNull();
+    expect(container.querySelector('[data-testid="app"]')).not.toBeNull();
+    expect(effects).toBe(1);
+  });
+
+  it("offers a reload, with the app still hidden, when the lock's code can't be loaded", async () => {
+    vi.doMock("@/lib/app-lock/controller", () => { throw new Error("Failed to fetch dynamically imported module"); });
+    try {
+      const container = await mountFreshGate();
+      await vi.waitFor(() => act(async () => {
+        expect(document.querySelector('[data-testid="app-lock-load-failed"] button')?.textContent).toBe("reload");
+      }));
+      expect(container.querySelector('[data-testid="app"]')).toBeNull();
+      expect(effects).toBe(0);
+    } finally {
+      vi.doUnmock("@/lib/app-lock/controller");
+    }
   });
 });

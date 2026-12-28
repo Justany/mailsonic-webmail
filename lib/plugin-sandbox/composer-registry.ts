@@ -6,8 +6,10 @@
 // of a composer slot. So a plugin edits the message the user pointed it
 // at, never one it found by itself.
 
-import { generateUUID } from '@/lib/utils';
+import { generateUUID } from '@/lib/uuid';
+import { clearComposerActionStates } from './actions';
 import type { ComposerSnapshot, ComposerAttachmentData } from '@/lib/plugin-types';
+import type { FileBlock } from '@/lib/compose/file-links';
 
 export interface ComposerContent {
   html: string;
@@ -50,6 +52,11 @@ export interface ComposerHandle {
    * composer has no subject (a quick reply).
    */
   setSubject?(subject: string): boolean;
+  /**
+   * Add files the message links to (file-links.ts) to the block at its end.
+   * Absent where the composer has no room for one (a quick reply).
+   */
+  addFileLinks?(block: FileBlock): boolean;
   /** Attach a blob the plugin uploaded, through the composer's usual checks. */
   attach(file: ComposerAttachment): Promise<boolean>;
   /**
@@ -86,10 +93,38 @@ export function captureComposer(id: string): ComposerSnapshot {
   };
 }
 
+let pluginWrites = 0;
+
+/**
+ * Runs a plugin's write to a composer's fields. A write goes in as typing
+ * would, so the field fires `input`: pluginWriteRunning() tells those events
+ * from the user's own.
+ */
+export function asPluginWrite<T>(write: () => T): T {
+  pluginWrites += 1;
+  try {
+    return write();
+  } finally {
+    pluginWrites -= 1;
+  }
+}
+
+export function pluginWriteRunning(): boolean {
+  return pluginWrites > 0;
+}
+
 /** Register an open composer, optionally using a preallocated capability id. */
 export function registerComposer(handle: ComposerHandle, id = generateUUID()): { id: string; unregister: () => void } {
   handles.set(id, handle);
-  return { id, unregister: () => { handles.delete(id); snapshots.delete(id); } };
+  return {
+    id,
+    unregister: () => {
+      handles.delete(id);
+      snapshots.delete(id);
+      // What plugins set for this composer's actions (ui.setActionState) goes with it.
+      clearComposerActionStates(id);
+    },
+  };
 }
 
 export function composerHandle(id: unknown): ComposerHandle | null {

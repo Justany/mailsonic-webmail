@@ -1,21 +1,21 @@
 "use client";
 
-import { useState, useEffect, useRef, useMemo, useCallback, useLayoutEffect } from "react";
+import { EventDateTime } from "./event-date-time";
+import { useState, useEffect, useRef, useMemo, useCallback, useLayoutEffect, type ReactNode } from "react";
 import { useTranslations, useLocale } from "next-intl";
 import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
+import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
+import { useOutsidePress } from "@/hooks/use-dismiss";
 import { IconButton } from "@/components/ui/icon-button";
 import { LinkifiedText } from "@/components/ui/linkified-text";
 import {
-  X, Clock, MapPin, Video, Users, Repeat, Bell, AlignLeft,
-  Pencil, Trash2, Copy, CopyPlus, Send, Check, MoreVertical, Printer, Calendar as CalendarIcon,
+  X, MapPin, Video, Users, Repeat, Bell, AlignLeft,
+  Pencil, Trash2, Copy, Check, MoreVertical, Printer, Calendar as CalendarIcon, Save, Tag,
 } from "@/components/icons";
-import { format, isSameDay } from "date-fns";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/cn";
 import type { CalendarEvent, Calendar, CalendarParticipant } from "@/lib/jmap/types";
-import { parseDuration, getEventColor } from "./event-card";
-import { getEventDisplayEndDate, getEventEndDate, getEventStartDate } from "@/lib/calendar-utils";
-import { eventZonedTimes, zonedTimesText } from "@/lib/event-time-zone";
+import { getEventColor } from "@/lib/calendar-event-color";
 import { buildRecurrenceSummary } from "./recurrence-editor";
 import { formatEventAlertsLabel } from "./alert-list-editor";
 import {
@@ -28,19 +28,24 @@ import { useCalendarLocale } from "@/hooks/use-calendar-locale";
 import { useContactNameResolver } from "@/hooks/use-contact-name-resolver";
 import { findMeetingLink, locationAction, mapsUrl, primaryLocationName } from "@/lib/event-links";
 import { descriptionAsText } from "@/lib/calendar-description";
+import { contactKeywordNames } from "@/lib/contacts/keywords";
 import { useNoThirdPartyTraffic } from "@/hooks/use-third-party-mode";
+import { useSettingsStore } from "@/stores/settings-store";
 import { PluginSlot } from "@/components/plugins/plugin-slot";
+import { PluginEventActions } from "@/components/calendar/plugin-event-actions";
 import { eventToView } from "@/lib/plugin-projection";
 import { ParticipantStatusBadge } from "./rsvp-buttons";
 import { AnswerBars, useAnswerView } from "./answer-bars";
 import type { AnswerTarget } from "@/lib/calendar-delegate";
 import { isEditableEventTarget, shortcutKey } from "@/lib/keyboard";
+import { useOwnsKeyboard } from "@/hooks/use-pane-context";
 import { isSingleKeyShortcutOff } from "@/lib/single-key-shortcuts";
 import { useCvdColor } from "@/hooks/use-cvd-color";
 import { gateLinkClick } from "@/lib/plugin-hook-result";
 import { useCollectionNames } from "@/hooks/use-collection-names";
 import { eventAttachments } from "@/lib/calendar-attachments";
 import { EventAttachmentsRow, useEventAttachmentDownload } from "./event-attachments";
+import { hostOrText } from "@/lib/http-url";
 
 interface EventDetailPopoverProps {
   event: CalendarEvent;
@@ -48,13 +53,13 @@ interface EventDetailPopoverProps {
   anchorRect: DOMRect;
   onEdit: () => void;
   onDelete: () => void;
-  onDuplicate: () => void;
   /** Opens the event's full action menu (export, copy, ...) at the click. */
-  onMore?: (e: React.MouseEvent) => void;
+  onMore: (e: React.MouseEvent) => void;
   /** Prints the event on a sheet of its own. */
   onPrint?: () => void;
   onClose: () => void;
-  onSaveNote: (note: string) => void;
+  /** Resolves to whether the note was saved; the text stays in the field when it wasn't. */
+  onSaveNote: (note: string) => Promise<boolean>;
   /** Without a target: the user's own answer on this event. */
   onRsvp?: (status: CalendarParticipant["participationStatus"], target?: AnswerTarget) => void;
   onMouseEnter?: () => void;
@@ -68,6 +73,8 @@ interface EventDetailPopoverProps {
    * focus, and gives it back to the event when it closes.
    */
   pinned?: boolean;
+  /** Asked in place of the note and the answers, before the event is deleted. */
+  question?: ReactNode;
 }
 
 const POPOVER_WIDTH = 360;
@@ -81,7 +88,7 @@ function maxPopoverHeight(): number {
   return Math.max(0, Math.min(MAX_HEIGHT, window.innerHeight - 2 * VIEWPORT_MARGIN));
 }
 
-function computePosition(
+export function computePosition(
   anchorRect: DOMRect,
   popoverHeight: number
 ): { top: number; left: number } {
@@ -110,26 +117,18 @@ function computePosition(
   }
 
   const aboveTop = anchorRect.top - POPOVER_GAP - clampedHeight;
-  return {
-    top: Math.max(VIEWPORT_MARGIN, aboveTop),
-    left: clampLeft(anchorRect.left),
-  };
-}
+  if (aboveTop >= VIEWPORT_MARGIN) {
+    return { top: aboveTop, left: clampLeft(anchorRect.left) };
+  }
 
-/** "1 hr 30 min", "1 Std. 30 Min.": the language's own short units (pim-p2-19). */
-export function formatDurationDisplay(minutes: number, locale: string): string {
-  const unit = (value: number, name: "hour" | "minute") => {
-    try {
-      return new Intl.NumberFormat(locale, { style: "unit", unit: name, unitDisplay: "short" }).format(value);
-    } catch {
-      return `${value}${name === "hour" ? "h" : "min"}`;
-    }
+  // No room on any side: an event as wide as the day view, in the middle of
+  // the window. Lie over its far end, level with it, so its title and the
+  // toolbar above the grid stay visible.
+  const rtl = document.documentElement.dir === "rtl";
+  return {
+    top: clampTop(anchorRect.top),
+    left: clampLeft(rtl ? anchorRect.left + POPOVER_GAP : anchorRect.right - POPOVER_WIDTH - POPOVER_GAP),
   };
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
-  if (h === 0) return unit(m, "minute");
-  if (m === 0) return unit(h, "hour");
-  return `${unit(h, "hour")} ${unit(m, "minute")}`;
 }
 
 /**
@@ -155,6 +154,25 @@ function EventDescription({ text, showMore, showLess }: { text: string; showMore
           {expanded ? showLess : showMore}
         </button>
       )}
+    </div>
+  );
+}
+
+/** An event's categories (JSCalendar keywords, #1820) as chips; nothing when it has none. */
+export function EventCategories({ keywords }: { keywords: CalendarEvent["keywords"] }) {
+  const t = useTranslations("contacts.detail");
+  const names = contactKeywordNames(keywords ?? undefined);
+  if (names.length === 0) return null;
+  return (
+    <div className="flex items-start gap-2.5" data-testid="event-categories">
+      <Tag className="w-4 h-4 text-muted-foreground mt-0.5 flex-shrink-0" aria-hidden="true" />
+      <ul className="flex flex-wrap gap-1.5 min-w-0" aria-label={t("categories")}>
+        {names.map((name) => (
+          <li key={name} dir="auto" className="px-2 py-0.5 rounded-full text-xs bg-primary/10 text-primary border border-primary/20 break-words">
+            {name}
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
@@ -199,7 +217,7 @@ function EventParticipantList({
                 <span className="text-muted-foreground ms-1">({optionalRole})</span>
               )}
             </span>
-            <ParticipantStatusBadge status={p.status} className="text-[0.625rem]" />
+            <ParticipantStatusBadge status={p.status} className="text-3xs" />
           </li>
         ))}
       </ul>
@@ -217,18 +235,25 @@ function EventParticipantList({
   );
 }
 
-function getRecurrenceLabel(event: CalendarEvent, t: ReturnType<typeof useTranslations>, locale: string): string | null {
+export function getRecurrenceLabel(event: CalendarEvent, t: ReturnType<typeof useTranslations>, locale: string): string | null {
   if (!event.recurrenceRules?.length) return null;
   return buildRecurrenceSummary(event.recurrenceRules[0], t, locale);
 }
 
-export function EventDetailPopover({
+/**
+ * Keyed by the event: the card stays open when another event is opened from
+ * it, and the note typed into it belongs to the event it was typed for.
+ */
+export function EventDetailPopover(props: EventDetailPopoverProps) {
+  return <EventDetailCard key={props.event.id} {...props} />;
+}
+
+function EventDetailCard({
   event,
   calendar,
   anchorRect,
   onEdit,
   onDelete,
-  onDuplicate,
   onMore,
   onPrint,
   onClose,
@@ -241,6 +266,7 @@ export function EventDetailPopover({
   timeFormat = "24h",
   isMobile,
   pinned = false,
+  question,
 }: EventDetailPopoverProps) {
   const shownName = useCollectionNames();
   const t = useTranslations("calendar");
@@ -249,7 +275,6 @@ export function EventDetailPopover({
   const tEvent = useTranslations("ux_pim_event");
   const locale = useLocale();
   const popoverRef = useRef<HTMLDivElement>(null);
-  const noteInputRef = useRef<HTMLTextAreaElement>(null);
   const [position, setPosition] = useState<{ top: number; left: number } | null>(null);
   const [ready, setReady] = useState(false);
   const [noteText, setNoteText] = useState("");
@@ -261,20 +286,10 @@ export function EventDetailPopover({
   const resolveContactName = useContactNameResolver();
 
   const color = paint(getEventColor(event, calendar));
-  const startDate = getEventStartDate(event);
-  const durationMinutes = parseDuration(event.duration);
-  const endDate = getEventEndDate(event);
-  const displayEndDate = getEventDisplayEndDate(event);
-  const isMultiDay = !isSameDay(startDate, displayEndDate);
-  // An event on another zone's clock shows its own times too (pim-2).
-  const zoned = eventZonedTimes(event, startDate, endDate);
-  const zonedText = zoned
-    ? zonedTimesText(zoned, startDate, endDate, timeFormat === "12h" ? "h:mm a" : "HH:mm", locale)
-    : null;
-
   const locationName = useMemo(() => primaryLocationName(event) ?? null, [event]);
   // Re-computes the location link once the config is known (#903).
   const noThirdParty = useNoThirdPartyTraffic();
+  const mapsProvider = useSettingsStore((s) => s.mapsProvider);
 
   // Invitations (Teams above all) leave virtualLocations empty and bury the
   // join URL in the description; surface it as the meeting link anyway.
@@ -291,25 +306,14 @@ export function EventDetailPopover({
     if (!locationName) return null;
     const action = locationAction(locationName, meeting);
     if (action.kind === "url") return action.uri;
-    // No Google Maps link while third-party traffic is off (#903).
-    return noThirdParty ? null : mapsUrl(action.query);
-  }, [locationName, meeting, noThirdParty]);
-  const [locationCopied, setLocationCopied] = useState(false);
-  const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => {
-    if (copiedTimer.current) clearTimeout(copiedTimer.current);
-  }, []);
+    // No maps link while third-party traffic is off (#903).
+    return noThirdParty ? null : mapsUrl(action.query, mapsProvider);
+  }, [locationName, meeting, noThirdParty, mapsProvider]);
+  const { copied: locationCopied, copy: copyText } = useCopyToClipboard(1500);
+  // A refused copy (insecure context or permission) changes nothing here.
   const copyLocation = useCallback(async () => {
-    if (!locationName) return;
-    try {
-      await navigator.clipboard.writeText(locationName);
-      setLocationCopied(true);
-      if (copiedTimer.current) clearTimeout(copiedTimer.current);
-      copiedTimer.current = setTimeout(() => setLocationCopied(false), 1500);
-    } catch {
-      // clipboard refused (insecure context or permission) - nothing to do
-    }
-  }, [locationName]);
+    if (locationName) await copyText(locationName);
+  }, [locationName, copyText]);
 
   const participants = useMemo(
     () => getParticipantList(event, { resolveName: resolveContactName }),
@@ -348,16 +352,13 @@ export function EventDetailPopover({
 
   const answerView = useAnswerView(event, calendar, currentUserEmails, canRsvp && !!userParticipantId);
 
-  const formatTime = useCallback(
-    (d: Date) => format(d, timeFormat === "12h" ? "h:mm a" : "HH:mm"),
-    [timeFormat]
-  );
-
   useLayoutEffect(() => {
     if (!popoverRef.current) return;
     const height = popoverRef.current.offsetHeight;
     setPosition(computePosition(anchorRect, height));
-    if (!ready) requestAnimationFrame(() => setReady(true));
+    if (ready) return;
+    const frame = requestAnimationFrame(() => setReady(true));
+    return () => cancelAnimationFrame(frame);
   }, [anchorRect, noteExpanded, ready]);
 
   // Content that grows after the popover was placed (a plugin section reports
@@ -399,7 +400,7 @@ export function EventDetailPopover({
     const attempt = () => {
       const active = document.activeElement;
       if (node.contains(active) || active !== from) return;
-      const first = node.querySelector<HTMLElement>("button");
+      const first = node.querySelector<HTMLElement>("[data-question-start], [data-inline-question] button") ?? node.querySelector<HTMLElement>("button");
       first?.focus({ preventScroll: true });
       if (first && document.activeElement !== first && ++tries < 30) frame = requestAnimationFrame(attempt);
     };
@@ -407,9 +408,12 @@ export function EventDetailPopover({
     return () => cancelAnimationFrame(frame);
   }, [pinned, placed]);
 
+  const ownsKeyboard = useOwnsKeyboard();
   useEffect(() => {
+    if (!ownsKeyboard) return;
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
+      if (question) return;
       if (isEditableEventTarget(e)) return;
       if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
       if (isSingleKeyShortcutOff(e)) return;
@@ -420,37 +424,30 @@ export function EventDetailPopover({
     };
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
-  }, [onClose, onEdit, noteExpanded, canEditBody]);
+  }, [ownsKeyboard, onClose, onEdit, noteExpanded, canEditBody, question]);
 
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      const target = e.target as Element | null;
-      const el = target instanceof Element ? target : (target as unknown as Node | null)?.parentElement ?? null;
-      if (el?.closest?.('[role="menu"]')) return;
-      if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
-        onClose();
-      }
-    };
+  useOutsidePress(true, [popoverRef], (e) => {
+    const target = e.target as Element | null;
+    const el = target instanceof Element ? target : (target as unknown as Node | null)?.parentElement ?? null;
+    if (el?.closest?.('[role="menu"]')) return;
+    // The event it belongs to: the click that follows closes the card, or keeps the one the pointer opened.
+    if (el?.closest?.<HTMLElement>('[data-event-id]')?.dataset.eventId === event.id) return;
+    onClose();
+  }, { defer: true });
 
-    const timer = setTimeout(() => {
-      document.addEventListener("mousedown", handleClickOutside);
-    }, 0);
 
-    return () => {
-      clearTimeout(timer);
-      document.removeEventListener("mousedown", handleClickOutside);
-    };
-  }, [onClose]);
-
+  const savingNoteRef = useRef(false);
   const handleSaveNote = useCallback(async () => {
     const trimmed = noteText.trim();
-    if (!trimmed) return;
+    if (!trimmed || savingNoteRef.current) return;
+    savingNoteRef.current = true;
     setIsSavingNote(true);
     try {
-      onSaveNote(trimmed);
+      if (!(await onSaveNote(trimmed))) return;
       setNoteText("");
       setNoteExpanded(false);
     } finally {
+      savingNoteRef.current = false;
       setIsSavingNote(false);
     }
   }, [noteText, onSaveNote]);
@@ -531,12 +528,12 @@ export function EventDetailPopover({
           </IconButton>
         )}
         <IconButton
-          onClick={onMore ?? onDuplicate}
+          onClick={onMore}
           className={HEADER_BUTTON}
-          label={onMore ? t("toolbar.more") : t("events.duplicate")}
-          aria-haspopup={onMore ? "menu" : undefined}
+          label={t("toolbar.more")}
+          aria-haspopup="menu"
         >
-          {onMore ? <MoreVertical className="w-4 h-4" /> : <CopyPlus className="w-4 h-4" />}
+          <MoreVertical className="w-4 h-4" />
         </IconButton>
         <IconButton
           onClick={onClose}
@@ -562,12 +559,12 @@ export function EventDetailPopover({
             <bdi>{event.title || t("events.no_title")}</bdi>
           </h3>
           {event.status === "tentative" && (
-            <span className="mt-1 inline-flex items-center px-1.5 py-0.5 rounded text-[0.625rem] font-medium bg-warning/15 text-amber-600 dark:text-amber-400">
+            <span className="mt-1 inline-flex items-center px-1.5 py-0.5 rounded text-3xs font-medium bg-warning/15 text-amber-600 dark:text-amber-400">
               {t("detail.tentative")}
             </span>
           )}
           {event.status === "cancelled" && (
-            <span className="mt-1 inline-flex items-center px-1.5 py-0.5 rounded text-[0.625rem] font-medium bg-destructive/10 text-red-600 dark:text-red-400 line-through">
+            <span className="mt-1 inline-flex items-center px-1.5 py-0.5 rounded text-3xs font-medium bg-destructive/10 text-red-600 dark:text-red-400 line-through">
               {t("detail.cancelled")}
             </span>
           )}
@@ -579,64 +576,10 @@ export function EventDetailPopover({
         "px-4 py-2 space-y-2.5 overflow-y-auto",
         isMobile ? "flex-1" : "min-h-0"
       )} style={isMobile ? undefined : { maxHeight: MAX_HEIGHT - 140 }}>
-        {/* Date & Time */}
-        <div className="flex items-start gap-2.5">
-          <Clock className="w-4 h-4 text-muted-foreground mt-0.5 flex-shrink-0" />
-          <div className="text-sm">
-            {isMultiDay ? (
-              event.showWithoutTime ? (
-                <>
-                  {/* One range as the language writes it (pim-13). */}
-                  <div className="font-medium text-foreground">
-                    {formatDateRangeLabel(startDate, displayEndDate, { weekday: "short", day: "numeric", month: "short", year: "numeric" })}
-                  </div>
-                  <div className="text-muted-foreground">{t("events.all_day")}</div>
-                </>
-              ) : (
-                <>
-                  <div className="font-medium text-foreground">
-                    {formatEventDate(startDate)}
-                    <span className="ms-1.5 font-normal text-muted-foreground">
-                      {formatTime(startDate)}
-                    </span>
-                  </div>
-                  <div className="font-medium text-foreground">
-                    {formatEventDate(endDate)}
-                    <span className="ms-1.5 font-normal text-muted-foreground">
-                      {formatTime(endDate)}
-                    </span>
-                  </div>
-                  <div className="text-muted-foreground text-xs">
-                    ({formatDurationDisplay(durationMinutes, locale)})
-                  </div>
-                  {zoned && zonedText && (
-                    <div className="text-muted-foreground text-xs" data-testid="event-zone-times">
-                      {tEvent("zone_only", { times: zonedText.times, zone: zoned.zone })}
-                    </div>
-                  )}
-                </>
-              )
-            ) : (
-              <>
-                <span className="font-medium text-foreground">
-                  {formatEventDate(startDate)}
-                </span>
-                {event.showWithoutTime ? (
-                  <span className="text-muted-foreground ms-1.5">{t("events.all_day")}</span>
-                ) : zoned && zonedText ? (
-                  <div className="text-muted-foreground" data-testid="event-zone-times">
-                    {tEvent("zone_times", { times: zonedText.times, zone: zoned.zone, local: zonedText.local })}
-                  </div>
-                ) : (
-                  <div className="text-muted-foreground">
-                    <bdi dir="ltr">{formatTime(startDate)} – {formatTime(endDate)}</bdi>
-                    <span className="ms-1.5 text-xs">({formatDurationDisplay(durationMinutes, locale)})</span>
-                  </div>
-                )}
-              </>
-            )}
-          </div>
-        </div>
+        <EventDateTime event={event} display={{
+          t, tEvent, locale, timeDisplayFmt: timeFormat === "12h" ? "h:mm a" : "HH:mm",
+          formatEventDate, formatDateRangeLabel,
+        }} />
 
         {/* Location */}
         {locationName && (
@@ -652,11 +595,7 @@ export function EventDetailPopover({
               dir="auto"
               title={locationName}
             >
-              {/^https?:\/\//i.test(locationName)
-                ? (() => {
-                  try { return new URL(locationName).hostname; } catch { return locationName; }
-                })()
-                : locationName}
+              {/^https?:\/\//i.test(locationName) ? hostOrText(locationName) : locationName}
             </a>
             <button
               type="button"
@@ -683,16 +622,14 @@ export function EventDetailPopover({
               className="text-sm text-primary hover:underline truncate"
               title={virtualLocation}
             >
-              {(() => {
-                try {
-                  return new URL(virtualLocation).hostname;
-                } catch {
-                  return virtualLocation;
-                }
-              })()}
+              {hostOrText(virtualLocation)}
             </a>
           </div>
         )}
+        {/* Plugins' buttons for this event (Join a Jitsi room), given as data. */}
+        <PluginEventActions surface="calendar-event-detail" context={pluginProps} meetingLink={virtualLocation} className="ps-[1.625rem]" />
+
+        <EventCategories keywords={event.keywords} />
 
         {/* Participants */}
         {hasParticipants && (
@@ -752,16 +689,16 @@ export function EventDetailPopover({
       </div>
 
       {/* Quick Note */}
-      {canEditBody && (
+      {canEditBody && !question && (
         <div className="px-4 py-2 border-t border-border">
           {noteExpanded ? (
             <div className="space-y-2">
               <textarea
                 aria-label={t("detail.add_note")}
-                ref={noteInputRef}
                 value={noteText}
                 onChange={(e) => setNoteText(e.target.value)}
                 onKeyDown={handleNoteKeyDown}
+                readOnly={isSavingNote}
                 placeholder={t("detail.add_note")}
                 rows={2}
                 autoFocus
@@ -783,7 +720,7 @@ export function EventDetailPopover({
                   onClick={handleSaveNote}
                   disabled={!noteText.trim() || isSavingNote}
                 >
-                  <Send className="w-3 h-3 me-1" />
+                  <Save className="w-3 h-3 me-1" />
                   {t("detail.save_note")}
                 </Button>
               </div>
@@ -801,7 +738,7 @@ export function EventDetailPopover({
       )}
 
       {/* RSVP bars: the user's own, and "Answer for <owner>" in a calendar shared with them. */}
-      {onRsvp && (
+      {onRsvp && !question && (
         <AnswerBars
           view={answerView}
           size="xs"
@@ -810,6 +747,7 @@ export function EventDetailPopover({
         />
       )}
 
+      {question}
     </div>
   );
 

@@ -1,20 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { JMAPClient } from '../client';
 import { UploadXHR } from '@/lib/__tests__/helpers/upload-xhr';
+import { SERVER, echo, problem, session } from './helpers/login-server';
 
 // An app woken from the background (a frozen iOS PWA, a sleeping laptop) still
 // holds a token that ran out while its refresh timer was frozen. Every request
 // it then sends at once came back 401, and a burst of those got the address
 // banned by CrowdSec (#1720). A known expiry is renewed before anything goes out.
 
-const SERVER = 'https://mail.example.test';
 const HOUR = 3600;
-const session = () => new Response(JSON.stringify({
-  apiUrl: `${SERVER}/jmap`, downloadUrl: `${SERVER}/d`, uploadUrl: `${SERVER}/u`, eventSourceUrl: '', username: 'alice',
-  capabilities: { 'urn:ietf:params:jmap:core': {} }, accounts: { a: { name: 'alice', isPersonal: true, accountCapabilities: {} } }, primaryAccounts: { 'urn:ietf:params:jmap:mail': 'a' },
-}), { status: 200, headers: { 'Content-Type': 'application/json' } });
-const echo = () => new Response(JSON.stringify({ methodResponses: [['Core/echo', { ping: 'pong' }, '0']], sessionState: 's' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
-const refused = () => new Response(JSON.stringify({ type: 'about:blank', status: 401, title: 'Unauthorized' }), { status: 401, headers: { 'Content-Type': 'application/problem+json' } });
+const refused = () => problem({ type: 'about:blank', status: 401, title: 'Unauthorized' }, 401);
 
 /** The token the server accepts; anything else is refused. */
 let validToken: string;
@@ -83,8 +78,12 @@ describe('an access token with a known expiry', () => {
     validToken = ''; // "old" has run out on the server too
     await Promise.all(Array.from({ length: 6 }, () => client.ping()));
 
+    // No request went out with the run-out token. How many renewals that took
+    // depends on how many requests were on their way at once, which the
+    // server's parallel-request limit bounds: never more than one per request.
     expect(refusedHeaders).toEqual([]);
-    expect(refresh).toHaveBeenCalledTimes(6);
+    expect(refresh.mock.calls.length).toBeGreaterThanOrEqual(1);
+    expect(refresh.mock.calls.length).toBeLessThanOrEqual(client.getMaxConcurrentRequests());
     expect(client.getAuthHeader()).toBe('Bearer fresh');
   });
 

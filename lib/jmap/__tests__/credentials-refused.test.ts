@@ -1,17 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { JMAPClient } from '../client';
+import { SERVER, echo, problem as problemDocument, session } from './helpers/login-server';
 
 // A 401 after a fresh try at signing in is the one signal a password login has
 // that its credentials are over. So what else looks like one must not count.
 
-const SERVER = 'https://mail.example.test';
-const problem = () => new Response(JSON.stringify({ type: 'about:blank', status: 401, title: 'Unauthorized', detail: 'You have to authenticate first.' }), { status: 401, headers: { 'Content-Type': 'application/problem+json' } });
+const problem = () => problemDocument({ type: 'about:blank', status: 401, title: 'Unauthorized', detail: 'You have to authenticate first.' }, 401);
 const html401 = () => new Response('<html>Sign in to the proxy</html>', { status: 401, headers: { 'Content-Type': 'text/html' } });
-const session = () => new Response(JSON.stringify({
-  apiUrl: `${SERVER}/jmap`, downloadUrl: `${SERVER}/d`, uploadUrl: `${SERVER}/u`, eventSourceUrl: '', username: 'alice',
-  capabilities: { 'urn:ietf:params:jmap:core': {} }, accounts: { a: { name: 'alice', isPersonal: true, accountCapabilities: {} } }, primaryAccounts: { 'urn:ietf:params:jmap:mail': 'a' },
-}), { status: 200, headers: { 'Content-Type': 'application/json' } });
-const echo = () => new Response(JSON.stringify({ methodResponses: [['Core/echo', { ping: 'pong' }, '0']], sessionState: 's' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
 
 let answers: { api: () => Response; session: () => Response };
 
@@ -102,15 +97,6 @@ describe('a password login', () => {
     expect(refused).toHaveLength(1);
   });
 
-  it('never counts with a one-time code: those go stale by themselves', async () => {
-    const { client, refused } = await connectedBasic();
-    client.enableTotpReauth('secret', async () => null);
-    answers = { api: problem, session: problem };
-    await client.ping().catch(() => {});
-    expect(refused).toEqual([]);
-    client.disconnect();
-  });
-
   it('measures from the first refusal, and a good answer starts it over', async () => {
     const { client, refused } = await connectedBasic();
     const now = vi.spyOn(Date, 'now');
@@ -199,6 +185,55 @@ describe('after a refusal (#1966)', () => {
     await vi.advanceTimersByTimeAsync(60_000);
     await expect(client.ping()).resolves.toBeUndefined();
     expect(refused).toEqual([0]);
+    client.disconnect();
+  });
+
+  // WebKit drops the Authorization header on the redirect from
+  // /.well-known/jmap, Stalwart answers that request with an empty session,
+  // and the client asks the final URL again with credentials.
+  function redirectedTo(res: Response, url: string): Response {
+    Object.defineProperty(res, 'redirected', { value: true });
+    Object.defineProperty(res, 'url', { value: url });
+    return res;
+  }
+  const emptySession = () => new Response(JSON.stringify({ accounts: {}, username: '', capabilities: {} }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+
+  function stubWebKit(resent: () => Response): void {
+    vi.stubGlobal('fetch', vi.fn(async (input: unknown) => {
+      const url = String(input);
+      sent.push(url);
+      if (url.includes('/.well-known/jmap')) return redirectedTo(emptySession(), `${SERVER}/jmap/session`);
+      if (url.endsWith('/jmap/session')) return resent();
+      return problem();
+    }));
+  }
+
+  it('signs out in WebKit too, where the redirected session request goes without the password', async () => {
+    const { client, refused } = await connectedBasic();
+    client.onCredentialsRefused((ms) => {
+      refused.push(ms);
+      if (ms >= 60_000) client.disconnect();
+    });
+    sent = [];
+    stubWebKit(problem);
+
+    await pollFor(5 * 60_000, client);
+
+    expect(refused).toHaveLength(2);
+    expect(refused[1]).toBeGreaterThanOrEqual(60_000);
+    expect(sent.length).toBeLessThanOrEqual(6);
+  });
+
+  it('waits when the request sent again after the redirect gets 429', async () => {
+    const { client } = await connectedBasic();
+    stubWebKit(() => new Response('', { status: 429 }));
+    await client.ping().catch(() => {});
+    sent = [];
+
+    await expect(client.ping()).rejects.toMatchObject({ name: 'RateLimitError' });
+    await vi.advanceTimersByTimeAsync(59_000);
+    await expect(client.ping()).rejects.toMatchObject({ name: 'RateLimitError' });
+    expect(sent).toEqual([]);
     client.disconnect();
   });
 

@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
+// Admin texts come from the catalog (admin.*): render them in English.
+vi.mock('next-intl', async () => (await import('@/lib/__tests__/helpers/next-intl')).english());
+
 // Organisation > Signatures: the templates, the user details they ask for
 // and the `signature` restriction, edited per scope and saved in one PUT.
 
@@ -27,7 +30,7 @@ import { EVERYONE, useOrgScopeStore } from '@/components/admin/org/use-org-polic
 const POLICY = {
   restrictions: {},
   features: {}, defaults: {}, themePolicy: {},
-  forceEnabledPlugins: [], approvedPlugins: [], forceEnabledThemes: [],
+  forceEnabledPlugins: [], forceEnabledThemes: [],
   organisation: { signature: { html: '<p>{name}</p>', text: '', fields: [] } },
   scopes: [{ id: 'example', label: 'Example', match: { domains: ['example.org'] }, policy: {} }],
 };

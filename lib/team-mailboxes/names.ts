@@ -5,14 +5,13 @@
  * in the team, best source first:
  *
  * - the user themself, from the session;
- * - the names list in the group Inbox's shared metadata (Stalwart 1.0 and
- *   later): each member adds themselves the first time they open the team
+ * - the names list in the group Inbox's shared metadata: each member adds themselves the first time they open the team
  *   mailbox, and whoever assigns adds the assignee and themselves. Read from
  *   the team-inbox plugin's entry and from core's (core wins per id),
  *   written only under core's: `org.bulwarkmail.team`, as
  *   `{ v: 1, people: { "<id>": { n: name, e: email } } }`, under 3,584 bytes,
- *   oldest dropped first, a changed person moved to the end. 0.16 keeps no
- *   metadata, so there is no list there;
+ *   oldest dropped first, a changed person moved to the end. A server
+ *   without metadata keeps no list;
  * - authors of the team's notes (address and name, and the principal id
  *   notes written since 1.22 carry) and
  *   assignees named in its timeline (id, no name);
@@ -24,6 +23,7 @@
  * throws: names are best effort and never stop an assignment.
  */
 
+import { cleanText } from '@/lib/clean-text';
 import { create } from 'zustand';
 import type { IJMAPClient } from '@/lib/jmap/client-interface';
 import { debug } from '@/lib/debug';
@@ -31,6 +31,8 @@ import { directoryScopeFor, inDirectoryScope, loadScopedPrincipalDirectory, prin
 import { isAssigneeId, recentAssignees } from './keywords';
 import type { NoteEntry } from './note-format';
 import type { TeamRef } from './team';
+import { mapFor } from '@/lib/map-for';
+import { metadataValueBytes } from '@/lib/jmap/bulwark-metadata';
 
 /** Core's entry: org.bulwarkmail.team (lib/jmap/bulwark-metadata.ts namespaceFor). */
 export const TEAM_NAMES_KEY = 'team';
@@ -59,19 +61,12 @@ export interface TeamPerson {
   email: string;
 }
 
-const jsonBytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
-
-function clean(value: unknown, max: number): string {
-  // eslint-disable-next-line no-control-regex
-  return typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, max) : '';
-}
-
 /** One person as the list keeps them, or null. */
 export function person(entry: unknown): Person | null {
   if (!entry || typeof entry !== 'object') return null;
   const e = entry as { name?: unknown; n?: unknown; email?: unknown; e?: unknown };
-  const name = clean(e.name ?? e.n, 80);
-  const email = clean(e.email ?? e.e, 254).toLowerCase();
+  const name = cleanText(e.name ?? e.n, 80);
+  const email = cleanText(e.email ?? e.e, 254).toLowerCase();
   if (!name && !email) return null;
   return { name: name || email, email };
 }
@@ -104,7 +99,7 @@ export function namesFromEntries(entries: Record<string, unknown> | null | undef
 export function writeNames(people: PeopleById): { v: number; people: Record<string, { n: string; e: string }> } {
   const entries = Object.entries(people).map(([id, p]) => [id, { n: p.name, e: p.email }] as const);
   let value = { v: NAMES_VERSION, people: Object.fromEntries(entries) };
-  while (entries.length > 0 && jsonBytes(value) >= MAX_NAMES_BYTES) {
+  while (entries.length > 0 && metadataValueBytes(value) >= MAX_NAMES_BYTES) {
     entries.shift();
     value = { v: NAMES_VERSION, people: Object.fromEntries(entries) };
   }
@@ -134,16 +129,6 @@ export function shortName(p: { name?: string; email?: string } | null | undefine
   const name = (p.name ?? '').trim();
   if (name && !name.includes('@')) return name.split(/\s+/)[0];
   return (p.email || name).split('@')[0];
-}
-
-/** The person with this address, with their id, or null. */
-export function findByEmail(people: PeopleById, address: string | null | undefined): (Person & { id: string }) | null {
-  const wanted = String(address ?? '').trim().toLowerCase();
-  if (!wanted) return null;
-  for (const [id, p] of Object.entries(people)) {
-    if (p.email === wanted) return { id, ...p };
-  }
-  return null;
 }
 
 // ── Merging the sources ───────────────────────────────────────────────
@@ -242,7 +227,7 @@ function hasMetadata(client: IJMAPClient, accountId: string): boolean {
   return typeof client.getBulwarkMetadata === 'function' && client.supportsBulwarkMetadata?.(accountId) === true;
 }
 
-/** Reads the team's names list from the server. Null where there is none to read (0.16, a failed read). */
+/** Reads the team's names list from the server. Null where there is none to read (no metadata, a failed read). */
 export async function loadTeamNames(ref: TeamRef, client: IJMAPClient): Promise<PeopleById | null> {
   if (!hasMetadata(client, ref.accountId)) {
     if (!(ref.key in useTeamNamesStore.getState().lists)) setList(ref.key, null);
@@ -264,11 +249,7 @@ const loadsOnce = new WeakMap<IJMAPClient, Map<string, Promise<PeopleById | null
 
 /** The names list, read once per session (later calls get the first read). */
 export function ensureTeamNames(ref: TeamRef, client: IJMAPClient): Promise<PeopleById | null> {
-  let byKey = loadsOnce.get(client);
-  if (!byKey) {
-    byKey = new Map();
-    loadsOnce.set(client, byKey);
-  }
+  const byKey = mapFor(loadsOnce, client);
   const running = byKey.get(ref.key);
   if (running) return running;
   const load = loadTeamNames(ref, client).then((list) => {
@@ -380,7 +361,7 @@ function asTeamPerson(p: { id: string; type?: string; name?: string | null; desc
 /**
  * People in the directory whose name or address contains `text`, from 3
  * characters, without groups. Empty where the server doesn't allow directory
- * lookups (Stalwart 1.0's default). The listing is shared and kept for a few
+ * lookups (Stalwart's default). The listing is shared and kept for a few
  * minutes (lib/jmap/principal-directory.ts), so typing asks the server once.
  */
 export async function searchDirectory(client: IJMAPClient, text: string): Promise<TeamPerson[]> {

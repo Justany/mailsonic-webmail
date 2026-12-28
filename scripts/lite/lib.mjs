@@ -6,6 +6,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { crc32, deflateRawSync, inflateRawSync } from "node:zlib";
+import { parseFlag } from "../../lib/flag-words.mjs";
 
 /**
  * Repository root for a script under scripts/lite/. Falls back to the current
@@ -18,6 +19,19 @@ export function resolveRepoRoot(metaUrl) {
     return process.cwd();
   }
 }
+
+/** The VERSION file and the short commit a build names itself by. */
+export function readBuildVersion(root, env) {
+  let version = "0.0.0";
+  try {
+    version = readFileSync(join(root, "VERSION"), "utf8").trim();
+  } catch {
+    // no VERSION file
+  }
+  return { version, commit: (env.GIT_COMMIT ?? "").trim().slice(0, 7) || "local" };
+}
+
+const escapeHtml = (text) => String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 /** True when the module was started directly (`node scripts/lite/x.mjs`). */
 export function isMainModule(metaUrl) {
@@ -34,6 +48,8 @@ export const LITE_REMOVED_PATHS = [
   "app/api",
   "app/(main)/admin",
   "app/(main)/setup",
+  // The IMAP server settings of those two.
+  "components/mail-proxy",
   "app/(sandbox)",
   "app/manifest.ts",
   "instrumentation.ts",
@@ -41,6 +57,8 @@ export const LITE_REMOVED_PATHS = [
   "app/(main)/[...rest]",
   "app/(main)/[locale]/[...rest]",
   "app/(main)/protocol",
+  "app/(main)/poll",
+  "app/(main)/book",
   "app/(main)/[locale]/popout",
   "e2e",
   "integration",
@@ -98,10 +116,13 @@ export const LITE_API_STRING_ALLOWLIST = [
   // loaded plugins and the plugins settings tab; pluginsEnabled is pinned off.
   "/api/plugin-proxy",
   "/api/plugin-secrets",
+  // lib/plugin-sandbox/host-api-translate.ts - api.translate, only called by a
+  // loaded plugin with the translate permission; pluginsEnabled is pinned off.
+  "/api/translate",
   // lib/plugin-sandbox/assistant/k.ts - api.admin.hasSession(), only called
   // by a loaded plugin; a 404 reads as "no admin session".
   "/api/admin/session",
-  // stores/settings-store.ts - settingsSyncEnabled is pinned off.
+  // stores/settings-sync.ts - settingsSyncEnabled is pinned off.
   "/api/settings",
   // lib/devices/client.ts - offline mode and its wipes aren't in Lite (no OfflineHost, IS_LITE guards in the auth store).
   "/api/devices",
@@ -142,11 +163,15 @@ export const LITE_API_STRING_ALLOWLIST = [
   "/api/auth/discover-server",
   "/api/auth/stalwart-context",
   "/api/account/stalwart/jmap",
+  "/api/account/stalwart/turn-off-two-step",
   // Admin shield probe - skipped in Lite (components/layout/navigation-rail.tsx).
   "/api/admin/auth",
+  // In-mail Bulwark licence activation banner - gated by IS_LITE.
+  "/api/admin/license",
   // Settings/policy - replaced by config.json / policy.json.
   "/api/config",
   "/api/admin/policy",
+  "/api/policy",
   // lib/account-archive-client.ts - the feature is pinned off in Lite.
   "/api/account-archive",
   // WOPI (#425) - use-wopi-status returns disabled in Lite, so "New file"
@@ -156,6 +181,7 @@ export const LITE_API_STRING_ALLOWLIST = [
   "/api/wopi/template",
   // Calendar: ICS URL import/subscriptions + CalDAV discovery are hidden in Lite.
   "/api/fetch-ical",
+  "/api/wkd-lookup",
   "/api/caldav/discover",
   "/api/webdav",
   // Sender favicons and BIMI logos - disabled in Lite (initials fallback).
@@ -176,9 +202,14 @@ export const LITE_API_STRING_ALLOWLIST = [
   "/api/dev-jmap",
 ];
 
-export function parseBool(value, fallback = false) {
-  if (value === undefined || value === null || value === "") return fallback;
-  return ["1", "true", "yes", "on"].includes(String(value).trim().toLowerCase());
+/** A LITE_* on/off input. A value that is neither is named in the build log and counts as `unknown`. */
+export function parseBool(value, fallback = false, { name = "A LITE_* switch", unknown = false } = {}) {
+  const flag = parseFlag(value);
+  // A value of blanks only is not the empty one that means the default.
+  if (flag === null) return value === undefined || value === null || value === "" || unknown ? fallback : false;
+  if (flag !== undefined) return flag;
+  console.warn(`[lite] ${name} is neither on nor off and counts as ${unknown ? "on" : "off"}. Use true or false.`);
+  return unknown;
 }
 
 export function normalizeBasePath(raw) {
@@ -209,14 +240,13 @@ export function buildLiteConfig(env = {}, { target = "static" } = {}) {
     appName: (env.LITE_APP_NAME ?? "").trim() || "Bulwark Webmail",
     jmapServerUrl,
     ...(stalwart || customEndpointSet
-      ? { allowCustomJmapEndpoint: parseBool(env.LITE_ALLOW_CUSTOM_ENDPOINT, false) }
+      ? { allowCustomJmapEndpoint: parseBool(env.LITE_ALLOW_CUSTOM_ENDPOINT, false, { name: "LITE_ALLOW_CUSTOM_ENDPOINT" }) }
       : {}),
-    rememberMeEnabled: parseBool(env.LITE_REMEMBER_ME, true),
-    demoMode: parseBool(env.LITE_DEMO_MODE, false),
+    rememberMeEnabled: parseBool(env.LITE_REMEMBER_ME, true, { name: "LITE_REMEMBER_ME" }),
+    demoMode: parseBool(env.LITE_DEMO_MODE, false, { name: "LITE_DEMO_MODE" }),
     // Written out so deployers find the switch (#903; lib/outgoing-hosts.ts).
-    noThirdPartyTraffic: parseBool(env.LITE_NO_THIRD_PARTY_TRAFFIC, false),
+    noThirdPartyTraffic: parseBool(env.LITE_NO_THIRD_PARTY_TRAFFIC, false, { name: "LITE_NO_THIRD_PARTY_TRAFFIC", unknown: true }),
     loginShowTotp: true,
-    loginShowVersion: true,
   };
 }
 
@@ -248,7 +278,6 @@ export function readConnectorTargets(root = resolveRepoRoot(import.meta.url)) {
   return connectorTargetsFromSource(readFileSync(join(root, "lib", "connector", "registry.ts"), "utf8"));
 }
 
-/** policy.json: only the gates Lite must pin; the app merges the rest over its defaults. */
 /**
  * What `/api/connector/capabilities` answers on a server build, as a file.
  *
@@ -261,14 +290,13 @@ export function readConnectorTargets(root = resolveRepoRoot(import.meta.url)) {
  * it can resolve links it cannot. Only the targets a Lite export can open are
  * listed (readConnectorTargets).
  */
-export function buildConnectorCapabilities({ appName, version, basePath = "" }) {
+export function buildConnectorCapabilities({ appName, basePath = "" }) {
   const targets = readConnectorTargets().filter((target) => target.lite).map((target) => target.name);
   return (
     JSON.stringify(
       {
         product: "bulwark-webmail",
         appName: appName || "Bulwark",
-        version: version || null,
         connectorPath: `${basePath || ""}/connector`,
         targets,
       },
@@ -278,6 +306,7 @@ export function buildConnectorCapabilities({ appName, version, basePath = "" }) 
   );
 }
 
+/** policy.json: only the gates Lite must pin; the app merges the rest over its defaults. */
 export function buildLitePolicy() {
   return {
     _comment: "Optional admin policy for Bulwark Lite (same shape as the admin dashboard's policy). Plugins and users' own sidebar apps stay off in Lite. defaultSidebarApps are shown; an inline one opens in a tab unless it is on this origin, where it shares the webmail's storage and sign-in, so pin only pages you trust as much as the webmail.",
@@ -411,7 +440,6 @@ export function buildNotFoundShim({ basePath = "", locales, surfaces = LITE_SURF
   };
   const built = {};
   for (const locale of locales) if (messages[locale]) built[locale] = messages[locale];
-  const escapeHtml = (text) => String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -769,13 +797,21 @@ function withMetaCsp(html, policy) {
  * moveShellScriptsToFiles), so nothing that depends on the mount or the
  * client id has to be hashed. It also forbids plugins, eval and a moved
  * <base>. frame-ancestors cannot be set from a <meta>: the entry refuses to
- * run in a frame of another origin instead.
+ * run in a frame of another origin instead. With `noThirdParty`, pictures,
+ * fonts and media come from this origin and `serverOrigin` (the configured
+ * mail server) only.
  */
-export function buildStalwartEntryCsp(scriptHashes = []) {
-  return buildCsp({ connectSrc: "*" })
+export function buildStalwartEntryCsp(scriptHashes = [], { noThirdParty = false, serverOrigin = "" } = {}) {
+  return buildCsp({ connectSrc: serverOrigin || "*", noThirdParty })
     .split("; ")
     .filter((directive) => !directive.startsWith("frame-ancestors"))
-    .map((directive) => (directive.startsWith("script-src ") ? `script-src 'self'${scriptHashes.map((h) => ` ${h}`).join("")}` : directive))
+    .map((directive) => {
+      if (directive.startsWith("script-src ")) return `script-src 'self'${scriptHashes.map((h) => ` ${h}`).join("")}`;
+      // Stays open under noThirdParty: the browser redeems and renews tokens
+      // at the sign-in provider, which can be on any host.
+      if (directive.startsWith("connect-src ")) return "connect-src 'self' *";
+      return directive;
+    })
     .join("; ");
 }
 
@@ -1005,7 +1041,7 @@ ${demoMode ? "Demo mode is ON: the login page offers a built-in demo account and
    - \`noThirdPartyTraffic\`: \`true\` keeps the browser off every built-in outside host
      (no Google Maps links on event addresses; see the third-party traffic docs).
    - \`oauthRevokeOnSignOut\`: \`false\` keeps the refresh token valid at the server on
-     sign-out, so Stalwart 1.0 does not ask for consent again on the next sign-in.
+     sign-out, so Stalwart does not ask for consent again on the next sign-in.
    Optional keys: \`demoMode\`, \`jmapServers\`, \`jmapServerAutoPickByDomain\`, the login logo/company/link keys and \`loginShow*\` toggles (same names as the Docker env vars, camelCased).
 3. Allow the browser to talk to the mail server (CORS). In Stalwart, turn on
    the \`usePermissiveCors\` setting of the \`Http\` object: in the web admin
@@ -1020,14 +1056,12 @@ ${demoMode ? "Demo mode is ON: the login page offers a built-in demo account and
    or over JMAP as an administrator: \`x:Http/set\` with
    \`{"update": {"singleton": {"usePermissiveCors": true}}}\`. It applies once
    the settings are reloaded (the \`ReloadSettings\` action) or Stalwart
-   restarts. On the current 1.0 pre-releases \`ReloadSettings\` fails while the
-   stock spam-filter rules are loaded, so restart Stalwart there instead.
-   Stalwart 0.16 and later ignore the \`[http] permissive-cors\` key of the old
-   TOML configuration.
+   restarts. Stalwart ignores the \`[http] permissive-cors\` key of the old TOML
+   configuration.
 
    A reverse-proxy rule works too if it allows your Lite origin with the
    \`Authorization\` and \`Content-Type\` headers on \`/.well-known/jmap\`, \`/jmap/*\`,
-   \`/api/auth\`, \`/auth/token\` and, for Stalwart 1.0, \`/auth/register\`.
+   \`/api/auth\`, \`/auth/token\` and \`/auth/register\`.
 
 ## Host configuration
 
@@ -1143,7 +1177,7 @@ export function unexpectedApiStrings(strings, allowlist = LITE_API_STRING_ALLOWL
 // Stalwart `Application` target (`npm run build:lite -- --target=stalwart`)
 // ---------------------------------------------------------------------------
 //
-// Stalwart 0.16 downloads a zip from the Application's `resourceUrl` and
+// Stalwart downloads a zip from the Application's `resourceUrl` and
 // serves it under `urlPrefix` (crates/common/src/manager/application.rs,
 // crates/http/src/request.rs). The rules that shape this target:
 //
@@ -1177,12 +1211,9 @@ export function parseLiteTarget(argv = [], env = {}) {
  */
 export const STALWART_ZIP_NAME = "bulwark-lite-stalwart.zip";
 
-/** The mount prefix the docs and the one-line install use. */
-export const STALWART_DEFAULT_PREFIX = "/webmail";
-
 /**
  * First path segments Stalwart routes itself before it ever looks at an
- * Application (crates/http/src/request.rs, 0.16.22), plus the WebUI's own
+ * Application (crates/http/src/request.rs), plus the WebUI's own
  * default Applications. An Application mounted at one of these is
  * unreachable (`mail` and `calendar` included: Stalwart answers
  * /mail/config-v1.1.xml and /calendar/rsvp and 404s everything else there).
@@ -1197,17 +1228,6 @@ export const STALWART_RESERVED_SEGMENTS = [
 export function isReservedStalwartSegment(segment) {
   const s = String(segment ?? "");
   return STALWART_RESERVED_SEGMENTS.includes(s) || s.toLowerCase() === "autodiscover";
-}
-
-/** Problems with an admin-chosen `urlPrefix` (empty list = fine). */
-export function stalwartPrefixProblems(prefix) {
-  const raw = String(prefix ?? "");
-  const trimmed = raw.replace(/^\/+/, "").replace(/\/+$/, "");
-  if (!trimmed) return ["the prefix is empty (Stalwart needs one path segment, e.g. /webmail)"];
-  if (trimmed.includes("/")) return [`${raw} has more than one segment; Stalwart matches the first segment only`];
-  if (!/^[A-Za-z0-9._~-]+$/.test(trimmed)) return [`${raw} contains characters outside [A-Za-z0-9._~-]`];
-  if (isReservedStalwartSegment(trimmed)) return [`/${trimmed} is routed by Stalwart itself and would never reach the Application`];
-  return [];
 }
 
 /** Stalwart's extension -> content type map (application.rs). No charset. */
@@ -1299,6 +1319,12 @@ export function resolveStalwartBoot(pathname, mount, locales, shells, preferredL
     // one. The entry keeps the query string, which holds the code.
     if (parts.length === 2 && parts[0] === "oauth" && parts[1] === "callback" && shells.indexOf("auth/callback") !== -1) {
       return { locale: preferredLocale, shell: preferredLocale + "/auth/callback/index.html", canonical: mount + "/" + preferredLocale + "/auth/callback/" };
+    }
+    // Message links go through the open-link page, built once outside the
+    // locales (app/(main)/open-link). The address stays: its fragment holds
+    // the link's token.
+    if (parts.length === 1 && parts[0] === "open-link") {
+      return { locale: preferredLocale, shell: "open-link/index.html", canonical: null };
     }
     locale = preferredLocale;
     at = 0;
@@ -1496,7 +1522,7 @@ export function stalwartShellScriptFile(body, buildId) {
  * every shell that has the script. Data blocks stay inline: they never run.
  * Returns the new HTML and the files to write, by path below out/.
  */
-export function moveShellScriptsToFiles(html, { buildId }) {
+export function moveShellScriptsToFiles(html, { buildId, policy = {} }) {
   const files = {};
   const moved = html.replace(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi, (tag, attrs, body) => {
     if (!runsInlineText(attrs)) return tag;
@@ -1507,7 +1533,7 @@ export function moveShellScriptsToFiles(html, { buildId }) {
     const kept = attrs.replace(/\s(?:async|defer)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+))?(?=\s|$)/gi, "");
     return `<script${kept} src="/${name}"></script>`;
   });
-  return { html: withMetaCsp(moved, buildStalwartEntryCsp()), files };
+  return { html: withMetaCsp(moved, buildStalwartEntryCsp([], policy)), files };
 }
 
 /**
@@ -1539,9 +1565,8 @@ export function buildStalwartBootScript() {
  * the address bar keeps the deep link and the shell hydrates exactly as it
  * would behind an nginx SPA fallback.
  */
-export function buildStalwartEntry({ locales, shells, defaultLocale = "en", buildId, appName = "Bulwark Webmail" }) {
+export function buildStalwartEntry({ locales, shells, defaultLocale = "en", buildId, appName = "Bulwark Webmail", policy = {} }) {
   const fallback = locales.includes(defaultLocale) ? defaultLocale : locales[0];
-  const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   const script = `
 (function () {
   var BUILD_ID = ${inlineJson(buildId)};
@@ -1670,12 +1695,12 @@ export function buildStalwartEntry({ locales, shells, defaultLocale = "en", buil
 <html lang="en" ${STALWART_ENTRY_MARKER}="">
 <head>
 <meta charset="utf-8" />
-<meta http-equiv="Content-Security-Policy" content="${buildStalwartEntryCsp(inlineScriptHashes(scriptTag))}" />
+<meta http-equiv="Content-Security-Policy" content="${buildStalwartEntryCsp(inlineScriptHashes(scriptTag), policy)}" />
 ${STALWART_BASE_HREF_LITERAL} />
 ${STALWART_OAUTH_META_LITERAL} />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="robots" content="noindex" />
-<title>${esc(appName)}</title>
+<title>${escapeHtml(appName)}</title>
 <style>
   html, body { margin: 0; min-height: 100vh; background: #fff; color: #111; font-family: system-ui, sans-serif; }
   html.dark, html.dark body { background: #0a0a0a; color: #ededed; }
@@ -1693,10 +1718,10 @@ ${scriptTag}
 }
 
 /**
- * The bundle manifest Stalwart 1.0 requires at the root of an Application
- * zip (`stalwart-app.json`, checked before it unpacks anything): without it,
- * it refuses the bundle with "Application bundle does not contain a manifest"
- * and serves nothing. 0.16 serves the file like any other.
+ * The bundle manifest Stalwart requires at the root of an Application zip
+ * (`stalwart-app.json`, checked before it unpacks anything): without it, it
+ * refuses the bundle with "Application bundle does not contain a manifest"
+ * and serves nothing.
  */
 export function buildStalwartAppManifest({ version }) {
   return { id: "bulwark-webmail", version };
@@ -1923,7 +1948,7 @@ no server URL, no CORS, no second web server.
 
 Build: ${buildId}
 Locales: ${locales.join(", ")}
-Requires: Stalwart 0.16.6 or later (0.16.19 for \`oauthClientId\`), or 1.0.
+Requires: Stalwart 1.0.3 or later.
 ${demoMode ? "\nDemo mode is ON in this build: the login page offers the built-in demo account.\n" : ""}
 ## Install
 
@@ -1983,15 +2008,10 @@ The resource URL above names one release, so what Stalwart serves only
 changes when you change it: to update, point \`resourceUrl\` at the new
 release's tag and run \`UpdateApps\`, which always downloads again.
 
-What a failed download does depends on the Stalwart version. On 0.16.23 the
-running bundle stays online, as on later 0.16 releases and on 1.0.
-Older 0.16 releases and the 1.0 pre-releases
-unmount the Application and drop the cached copy. The next restart,
-\`UpdateApps\` or reload of the Applications (the other nodes of a cluster
-reload them after \`UpdateApps\`) downloads \`resourceUrl\` again and mounts the
-bundle once that works. On every version, a restart after the cached copy
-has expired, with \`resourceUrl\` unreachable, leaves the Application
-unmounted. So check that \`resourceUrl\` downloads before running
+A failed download leaves the running bundle online. A restart after the
+cached copy has expired, with \`resourceUrl\` unreachable, leaves the
+Application unmounted until a later restart or \`UpdateApps\` (the other
+nodes of a cluster reload the Applications after it) downloads it again. So check that \`resourceUrl\` downloads before running
 \`UpdateApps\` or restarting. Every release also carries
 \`${STALWART_ZIP_NAME}.sha256\`; check a download with
 \`sha256sum -c ${STALWART_ZIP_NAME}.sha256\` before you switch.
@@ -1999,8 +2019,7 @@ unmounted. So check that \`resourceUrl\` downloads before running
 The bundle runs as script on your Stalwart origin, next to the web admin.
 Stalwart checks no hash or signature when it downloads, so a floating URL
 such as \`${latestUrl}\` would run whatever the newest release holds, at the
-next restart or \`UpdateApps\` after \`autoUpdateFrequency\` (on 1.0
-\`autoUpdateInterval\`, default 90 days). Use it only if you accept that in exchange for automatic updates.
+next restart or \`UpdateApps\` after \`autoUpdateInterval\` (default 90 days). Use it only if you accept that in exchange for automatic updates.
 
 Open tabs move to the new build on their next navigation (one full page
 load); a freshly opened tab gets it immediately. Nothing stays stuck on old
@@ -2026,13 +2045,14 @@ server requires registered OAuth clients, register that client id with the
 redirect URI \`https://<your stalwart host>/<prefix>/\` (for example
 \`https://mail.example.com/webmail/\`), once per prefix you mount.
 
-Stalwart 1.0 always requires registered clients. When it knows no client by
-the default name, the app registers one of its own and signs in with that:
-mail, contacts, calendars and files work, but the account's Stalwart
-settings (password, two-factor authentication, app passwords) do not, since
-1.0 only lets a first-party client manage those. For them, create an
-\`OAuthClient\` with client id \`bulwark-webmail\` (or the \`oauthClientId\`
-you set), \`firstParty\` on, and the redirect URI above.
+Stalwart always requires registered clients. When it knows no client by
+the default name, the app registers one of its own and signs in with that.
+Its tokens reach mail, contacts, calendars and files. The account's
+Stalwart settings (password, two-factor authentication, app passwords)
+need a token with the \`security\` and \`settings\` scopes (or \`full\`), which
+the \`OAuthClient\` has to allow and the sign-in has to ask for. Lite asks
+for the data scopes only, so change those settings in Stalwart's own web
+interface.
 
 ### Single sign-on (OpenID Connect)
 
@@ -2143,13 +2163,11 @@ export function stalwartOauthMeta(clientId) {
 }
 
 /**
- * Stalwart's rewrite of the root index.html (0.16.19+: first occurrence of
- * each literal; 0.16.0-0.16.18 replaced every `<base href="/"` and had no
- * client id support - `legacy: true` emulates that).
+ * Stalwart's rewrite of the root index.html: the first occurrence of each
+ * literal.
  */
-export function stalwartRewriteIndex(html, prefix, oauthClientId, { legacy = false } = {}) {
+export function stalwartRewriteIndex(html, prefix, oauthClientId) {
   const base = `<base href="/${prefix}/"`;
-  if (legacy) return html.split(STALWART_BASE_HREF_LITERAL).join(base);
   let out = html.replace(STALWART_BASE_HREF_LITERAL, () => base);
   if (oauthClientId) out = out.replace(STALWART_OAUTH_META_LITERAL, () => stalwartOauthMeta(oauthClientId));
   return out;
@@ -2161,16 +2179,16 @@ export function stalwartRewriteIndex(html, prefix, oauthClientId, { legacy = fal
  * WebApplications::serve). `entries` maps zip entry names to contents,
  * `prefixes` are the mounted urlPrefix values.
  *
- * @param {{ pathname: string, entries: Map<string, Buffer>, prefixes: string[], oauthClientId?: string, legacy?: boolean }} request
+ * @param {{ pathname: string, entries: Map<string, Buffer>, prefixes: string[], oauthClientId?: string }} request
  * @returns {{ status: number, headers: Record<string, string>, body: Buffer }}
  */
-export function emulateStalwartRequest({ pathname, entries, prefixes, oauthClientId = "", legacy = false }) {
+export function emulateStalwartRequest({ pathname, entries, prefixes, oauthClientId = "" }) {
   const mounted = prefixes.map((p) => String(p).replace(/^\/+|\/+$/g, ""));
   const segments = pathname.split("/");
   const first = segments[1] ?? "";
   const notFound = { status: 404, headers: { "content-type": "application/problem+json" }, body: Buffer.from('{"type":"about:blank","status":404,"title":"Not Found"}') };
   if (!first || isReservedStalwartSegment(first) || !mounted.includes(first)) return notFound;
-  // HttpResponse::redirect answers 302 (verified against 0.16.22).
+  // HttpResponse::redirect answers 302.
   if (segments.length === 2) return { status: 302, headers: { location: `/${first}/` }, body: Buffer.alloc(0) };
   const path = pathname.slice(first.length + 2);
   const direct = entries.get(path);
@@ -2178,7 +2196,7 @@ export function emulateStalwartRequest({ pathname, entries, prefixes, oauthClien
   const name = direct ? path : "index.html";
   const contents = direct ?? entries.get("index.html");
   if (!contents) return notFound;
-  const body = isIndex ? Buffer.from(stalwartRewriteIndex(contents.toString("utf8"), first, oauthClientId, { legacy })) : contents;
+  const body = isIndex ? Buffer.from(stalwartRewriteIndex(contents.toString("utf8"), first, oauthClientId)) : contents;
   return {
     status: 200,
     headers: {
@@ -2196,7 +2214,6 @@ export function emulateStalwartRequest({ pathname, entries, prefixes, oauthClien
  * is never pointed at the mount. Returns the offending row ids.
  */
 export function flightTextRowsWithNeedles(text) {
-  const needles = ['"/_next/', '"/manifest.webmanifest"', '"/branding/'];
   const hits = [];
   const buffer = Buffer.from(text, "utf8");
   const pattern = /(?:^|\n)([0-9a-f]+):T([0-9a-f]+),/g;
@@ -2204,7 +2221,7 @@ export function flightTextRowsWithNeedles(text) {
   while ((match = pattern.exec(text))) {
     const start = Buffer.byteLength(text.slice(0, match.index + match[0].length), "utf8");
     const body = buffer.subarray(start, start + parseInt(match[2], 16)).toString("utf8");
-    if (needles.some((needle) => body.includes(needle))) hits.push(match[1]);
+    if (SHELL_URL_NEEDLES.some((needle) => body.includes(needle))) hits.push(match[1]);
   }
   return hits;
 }

@@ -4,28 +4,15 @@ import { createConfig } from '@/lib/__tests__/fixtures/config';
 // Accounts restored from the account list backup carry no credentials. They
 // must stay listed until signed in, and opening one must lead to the sign-in
 // form, as does an account whose session could not be restored.
-vi.mock('@/lib/jmap/client', () => {
-  class JMAPClient {
-    constructor(public serverUrl: string, public username: string, public password: string) {}
-    static withBearer() { throw new Error('not used'); }
-    async connect() { if (this.password === 'wrong') throw new Error('Authentication failed'); }
-    getSessionUsername() { return this.username; }
-    getUsername() { return this.username; }
-    async getIdentities() { return [{ id: 'a', email: this.username, name: this.username, mayDelete: false }]; }
-    getAuthHeader() { return 'Basic eA=='; }
-    onConnectionChange() {}
-    onRateLimit() {}
-    getRateLimitRemainingMs() { return 0; }
-    supportsContacts() { return false; }
-    supportsPrincipals() { return false; }
-    supportsVacationResponse() { return false; }
-    supportsCalendars() { return false; }
-    supportsSieve() { return false; }
-    disconnect() {}
-    getAccountId() { return 'acct'; }
+vi.mock('@/lib/jmap/client', async () => {
+  const { JMAPClient } = await import('./helpers/login-client');
+  class Client extends JMAPClient {
+    async connect() {
+      if (this.password === 'wrong') throw new Error('Authentication failed');
+      if (this.password === 'on-0.16') throw new Error('STALWART_TOO_OLD');
+    }
   }
-  class RateLimitError extends Error {}
-  return { JMAPClient, RateLimitError };
+  return { JMAPClient: Client };
 });
 vi.mock('@/lib/stalwart/principal', () => ({ fetchPrincipalDisplayName: async () => null }));
 
@@ -49,7 +36,7 @@ beforeAll(() => {
   vi.stubGlobal('fetch', vi.fn(async (input: unknown) => {
     const url = String(input);
     if (url.includes('/api/auth/session')) {
-      return new Response(JSON.stringify({ serverUrl: signedIn.serverUrl, username: signedIn.username, password: 'x' }), { status: 200 });
+      return new Response(JSON.stringify({ serverUrl: signedIn.serverUrl, username: url.includes('slot=2') ? 'carol@x.test' : signedIn.username, password: 'x' }), { status: 200 });
     }
     if (url.includes('/api/config')) return new Response(JSON.stringify(createConfig()), { status: 200 });
     return new Response('{}', { status: 200 });
@@ -66,7 +53,7 @@ it('adds missing accounts awaiting sign-in and relabels the ones already here', 
   expect(collectAccounts()).toEqual([
     { username: signedIn.username, serverUrl: signedIn.serverUrl, label: 'Bob', avatarColor: '#000000' },
   ]);
-  expect(restoreAccounts(archived)).toEqual({ added: 1, updated: 1, skipped: 0 });
+  expect(restoreAccounts(archived)).toEqual({ added: 1, updated: 1, skipped: 0, otherServer: 0 });
   const [bob, alice] = useAccountStore.getState().accounts;
   expect(bob).toMatchObject({ label: 'Bob at work', avatarColor: '#2563eb', isDefault: true });
   expect(bob.awaitingSignIn).toBeUndefined();
@@ -130,6 +117,9 @@ it('signs in to a restored account with its saved password without leaving the a
   const active = useAuthStore.getState().activeAccountId;
 
   expect(await useAuthStore.getState().signInRestoredAccount(alice, 'wrong', true)).toBe(false);
+  expect(useAccountStore.getState().getAccountById(alice)?.awaitingSignIn).toBe(true);
+  // A server too old for Bulwark is named, not just a failed sign-in.
+  expect(await useAuthStore.getState().signInRestoredAccount(alice, 'on-0.16', true)).toBe('server_too_old');
   expect(useAccountStore.getState().getAccountById(alice)?.awaitingSignIn).toBe(true);
 
   expect(await useAuthStore.getState().signInRestoredAccount(alice, 'alice-pw', true)).toBe(true);

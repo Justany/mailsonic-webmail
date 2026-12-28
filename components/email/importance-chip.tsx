@@ -1,10 +1,10 @@
 'use client';
 
 import { useTranslations } from 'next-intl';
-import { ArrowDown } from '@/components/icons';
+import { ArrowDown, ExclamationMark } from '@/components/icons';
 import type { Email } from '@/lib/jmap/types';
 import { emailPriority } from '@/lib/message-priority';
-import { cn } from '@/lib/utils';
+import { cn } from '@/lib/cn';
 
 /**
  * "High importance" / "Low importance" on a received message whose
@@ -21,12 +21,12 @@ export function ImportanceChip({ email, className }: { email: Pick<Email, 'heade
       data-priority={priority}
       className={cn(
         'inline-flex flex-shrink-0 items-center gap-1 whitespace-nowrap rounded-md border px-1.5 py-0.5 text-xs font-medium leading-none',
-        high ? 'border-destructive/30 bg-destructive/10 text-destructive' : 'border-border bg-muted text-muted-foreground',
+        high ? 'border-destructive/30 bg-destructive/10 text-foreground' : 'border-border bg-muted text-muted-foreground',
         className,
       )}
     >
       {high
-        ? <span aria-hidden="true" className="font-bold">!</span>
+        ? <ExclamationMark className="h-3 w-3 flex-shrink-0" aria-hidden="true" />
         : <ArrowDown className="h-3 w-3 flex-shrink-0" aria-hidden="true" />}
       {t(high ? 'high_importance' : 'low_importance')}
     </span>

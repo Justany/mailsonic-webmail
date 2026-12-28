@@ -11,14 +11,15 @@ import { isWebAppCode, isWebAppState, redeemWebAppSignIn, reserveWebAppRedeem } 
 import { writeProviderSignInCookies } from '@/lib/oauth/provider-sign-in-cookies';
 import { rejectCrossOriginRequest } from '@/lib/security/same-origin';
 import { rejectNonJsonBody } from '@/app/api/auth/json-request';
-
-const NO_STORE = { 'Cache-Control': 'no-store' };
+import { readJsonBody } from '@/lib/api/json-body';
+import { checkExtraAccountSignIn } from '@/lib/auth/extra-account';
+import { noStore } from '@/lib/api/no-store';
 
 function answer(body: Record<string, unknown>, status: number) {
-  return NextResponse.json(body, { status, headers: NO_STORE });
+  return NextResponse.json(body, { status });
 }
 
-export async function POST(request: NextRequest) {
+export const POST = noStore(async function POST(request: NextRequest) {
   const crossOrigin = rejectCrossOriginRequest(request);
   if (crossOrigin) return crossOrigin;
   const notJson = rejectNonJsonBody(request);
@@ -28,7 +29,7 @@ export async function POST(request: NextRequest) {
     refund = await reserveWebAppRedeem(loginClientAddress(request));
     if (!refund) return answer({ error: 'too_many_requests' }, 429);
 
-    const body = await request.json().catch(() => null);
+    const body = await readJsonBody(request);
     const { state, code, code_verifier: verifier } = body ?? {};
     const slot = body?.slot === undefined ? 0 : body.slot;
     if (
@@ -53,7 +54,12 @@ export async function POST(request: NextRequest) {
 
     await refund();
     const { signIn } = result;
+    // These cookies sign this browser in: a server that is only an extra
+    // account needs a sign-in to another server here (#1687).
+    const extraAccount = await checkExtraAccountSignIn(request, signIn.server_url, '');
+    if (!extraAccount.ok) return extraAccount.response;
     writeProviderSignInCookies(await cookies(), slot, {
+      accessToken: signIn.access_token,
       refreshToken: signIn.refresh_token,
       idToken: signIn.id_token,
       serverId: signIn.server_id,
@@ -71,9 +77,9 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     if (isStoreUnavailable(error)) {
       if (refund) await refund();
-      return storeUnavailableResponse(NO_STORE);
+      return storeUnavailableResponse();
     }
     logger.error('Web app hand-off redeem error', { error: loggableError(error) });
     return answer({ error: 'Internal server error' }, 500);
   }
-}
+});

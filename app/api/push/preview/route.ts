@@ -1,7 +1,9 @@
 import { cookies } from 'next/headers';
 import { NextRequest, NextResponse } from 'next/server';
 import { logger } from '@/lib/logger';
-import { cleanPreview } from '@/lib/utils';
+import { displayText } from '@/lib/bidi';
+import { cleanPreview } from '@/lib/preview-text';
+import { shownSender, shownSenderName } from '@/lib/sender-name';
 import { MAX_ACCOUNT_SLOTS } from '@/lib/account-utils';
 import { readPushAuthContext } from '@/lib/stalwart/push-auth-context';
 import { renewPushAuthHeader } from '@/lib/stalwart/push-token-renewal';
@@ -11,14 +13,15 @@ import {
   type StalwartCredentials,
 } from '@/lib/stalwart/credentials';
 import { fetchJmapServer, isTrustedJmapServerUrl } from '@/lib/stalwart/server-fetch';
-import { rebaseApiUrl } from '@/lib/stalwart/jmap-api';
+import { rebaseApiUrl, type JmapInvocation } from '@/lib/stalwart/jmap-api';
 import { forwardedClientHeaders, loginClientAddress } from '@/lib/auth/client-address';
 import { DisallowedUrlError } from '@/lib/security/url-guard';
-import { UPSTREAM_JSON_MAX_BYTES, UpstreamBodyTooLargeError, readJsonCapped } from '@/lib/security/capped-body';
+import { UPSTREAM_JSON_MAX_BYTES, UpstreamBodyTooLargeError, readJsonCapped, sessionDocumentMaxBytes } from '@/lib/security/capped-body';
 import { serverDevicePolicy } from '@/lib/admin/server-device-policy';
 import { loginFingerprint } from '@/lib/pwa-notify/login-fingerprint';
 import { NOTE_KEYWORD } from '@/lib/team-mailboxes/hidden-folders';
 import { NOTE_HEADER_PROPERTIES as H, mentionKeyword, parseMentions, stripAngles } from '@/lib/team-mailboxes/note-format';
+import { notAuthenticated } from '@/lib/api/responses';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -59,7 +62,6 @@ interface NoteMention {
 type MentionAnswer = Omit<NoteMention, 'forKey'>;
 
 type RawEmail = Record<string, unknown>;
-type MethodResponse = [string, Record<string, unknown>, string];
 
 function textValue(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value.trim() : null;
@@ -89,9 +91,9 @@ function mentionIn(raw: RawEmail, principalId: string, redacted: boolean, own: r
   const threadId = textValue(raw[H.thread]);
   if (threadId) mention.threadId = threadId;
   if (!redacted) {
-    const from = textValue(sender?.name) ?? textValue(sender?.email);
+    const from = textValue(shownSenderName(textValue(sender?.name), textValue(sender?.email))) ?? textValue(sender?.email);
     if (from) mention.from = from;
-    const subject = typeof raw.subject === 'string' ? raw.subject.replace(/^\s*Note:\s?/, '').trim() : '';
+    const subject = typeof raw.subject === 'string' ? displayText(raw.subject).replace(/^\s*Note:\s?/, '').trim() : '';
     if (subject) mention.subject = subject;
   }
   return mention;
@@ -166,7 +168,7 @@ function newestOf(accountId: string, filter: Record<string, unknown>, prefix: st
 async function messageOfNote(
   mention: NoteMention,
   accountId: string,
-  request: (calls: unknown[]) => Promise<MethodResponse[]>,
+  request: (calls: unknown[]) => Promise<JmapInvocation[]>,
 ): Promise<NoteMention> {
   const ownKey = `jmap:${accountId}/`;
   if (mention.forKey.startsWith(ownKey)) {
@@ -261,11 +263,11 @@ async function openSession(
 // keys it by account id), so the label is only whoever registered last. Whatever
 // doesn't fit answers 'ambiguous' rather than guess: a wrong guess previews another
 // login's mail and opens it there.
-async function resolveTargetForAccount(accountId: string, login: string | null, forwarded: Record<string, string>, basePath: string | undefined): Promise<ResolvedTarget | 'ambiguous' | null> {
+async function resolveTargetForAccount(request: Request, accountId: string, login: string | null, forwarded: Record<string, string>, basePath: string | undefined): Promise<ResolvedTarget | 'ambiguous' | null> {
   const cookieStore = await cookies();
   const contexts: { slot: number; ctx: StalwartAuthContext }[] = [];
   for (let slot = 0; slot < MAX_ACCOUNT_SLOTS; slot++) {
-    const ctx = await readPushAuthContext(cookieStore, slot);
+    const ctx = await readPushAuthContext(cookieStore, slot, request);
     if (ctx) contexts.push({ slot, ctx });
   }
   // Renewing writes a slot's rotated tokens into this answer. Every expired
@@ -285,7 +287,7 @@ async function resolveTargetForAccount(accountId: string, login: string | null, 
           const trusted = await isTrustedJmapServerUrl(serverUrl);
           const { res, authHeader } = await openSession(cookieStore, slot, ctx, serverUrl, trusted, forwarded, basePath, mayRenew(ctx));
           if (!res.ok) return null;
-          const session = (await readJsonCapped(res, UPSTREAM_JSON_MAX_BYTES)) as {
+          const session = (await readJsonCapped(res, sessionDocumentMaxBytes(trusted))) as {
             apiUrl?: string;
             primaryAccounts?: Record<string, string>;
             accounts?: Record<string, unknown>;
@@ -328,7 +330,7 @@ async function resolveTargetForAccount(accountId: string, login: string | null, 
 async function resolveDefaultTarget(creds: StalwartCredentials, forwarded: Record<string, string>, basePath: string | undefined): Promise<ResolvedTarget | null> {
   const { res: sessionRes, authHeader } = await openSession(await cookies(), creds.slot, creds, creds.serverUrl, creds.trusted, forwarded, basePath, true);
   if (!sessionRes.ok) return null;
-  const session = (await readJsonCapped(sessionRes, UPSTREAM_JSON_MAX_BYTES)) as {
+  const session = (await readJsonCapped(sessionRes, sessionDocumentMaxBytes(creds.trusted))) as {
     apiUrl?: string;
     primaryAccounts?: Record<string, string>;
   };
@@ -374,9 +376,8 @@ export async function GET(request: NextRequest) {
     const basePath = request.nextUrl.basePath;
 
     let target: ResolvedTarget | null = null;
-    let authHeader: string;
     if (requestedAccountId) {
-      const resolved = await resolveTargetForAccount(requestedAccountId, request.nextUrl.searchParams.get('login'), forwarded, basePath);
+      const resolved = await resolveTargetForAccount(request, requestedAccountId, request.nextUrl.searchParams.get('login'), forwarded, basePath);
       if (!resolved) {
         return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
       }
@@ -386,20 +387,16 @@ export async function GET(request: NextRequest) {
         return NextResponse.json({ error: 'Account is in more than one signed-in login' }, { status: 409 });
       }
       target = resolved;
-      authHeader = target.authHeader;
     } else {
       const creds = await getStalwartCredentials(request);
-      if (!creds) {
-        return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
-      }
+      if (!creds) return notAuthenticated();
       target = await resolveDefaultTarget(creds, forwarded, basePath);
       if (!target) {
         return NextResponse.json({ error: 'JMAP session failed' }, { status: 502 });
       }
-      authHeader = target.authHeader;
     }
 
-    const { apiUrl, accountId, trusted } = target;
+    const { apiUrl, accountId, authHeader, trusted } = target;
 
     const inboxRes = await fetchJmapServer(apiUrl, {
       method: 'POST',
@@ -425,7 +422,7 @@ export async function GET(request: NextRequest) {
     }
 
     const inboxData = (await readJsonCapped(inboxRes, UPSTREAM_JSON_MAX_BYTES)) as {
-      methodResponses: [string, Record<string, unknown>, string][];
+      methodResponses: JmapInvocation[];
     };
 
     const inboxBody = inboxData.methodResponses.find(
@@ -541,7 +538,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'JMAP request failed' }, { status: 502 });
     }
     const data = (await readJsonCapped(jmapRes, UPSTREAM_JSON_MAX_BYTES)) as {
-      methodResponses: [string, Record<string, unknown>, string][];
+      methodResponses: JmapInvocation[];
     };
 
     // Missing/failed method responses are preview failures, not proof that
@@ -591,14 +588,14 @@ export async function GET(request: NextRequest) {
     const headers = { 'Cache-Control': 'no-store' };
     const login = async () => (target.slot !== undefined ? { login: await loginFingerprint(target.serverUrl, target.username) } : {});
     const withSlot = target.slot !== undefined ? { slot: target.slot } : {};
-    const jmap = async (calls: unknown[]): Promise<MethodResponse[]> => {
+    const jmap = async (calls: unknown[]): Promise<JmapInvocation[]> => {
       const res = await fetchJmapServer(apiUrl, {
         method: 'POST',
         headers: { Authorization: authHeader, 'Content-Type': 'application/json', ...forwarded },
         body: JSON.stringify({ using: ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:mail'], methodCalls: calls }),
       }, trusted);
       if (!res.ok) return [];
-      return ((await readJsonCapped(res, UPSTREAM_JSON_MAX_BYTES)) as { methodResponses?: MethodResponse[] }).methodResponses ?? [];
+      return ((await readJsonCapped(res, UPSTREAM_JSON_MAX_BYTES)) as { methodResponses?: JmapInvocation[] }).methodResponses ?? [];
     };
     // What goes back: never the Message-ID of the message the note is about.
     const findMessage = async (mention: NoteMention): Promise<MentionAnswer> => {
@@ -687,6 +684,8 @@ export async function GET(request: NextRequest) {
     // Some servers build the preview from HTML without skipping <style>; a
     // notification that opens on a style sheet says nothing.
     if (email?.preview) email = { ...email, preview: cleanPreview(email.preview) };
+    // The worker writes the sender and the subject into the notification as they come.
+    if (email) email = { ...email, ...(Array.isArray(email.from) ? { from: email.from.map((sender) => shownSender(sender) ?? sender) } : {}), ...(email.subject ? { subject: displayText(email.subject) } : {}) };
     // Whatever the server sent anyway, only what a click needs goes back.
     if (redacted && email) email = { id: email.id, threadId: email.threadId, receivedAt: email.receivedAt ?? null };
 

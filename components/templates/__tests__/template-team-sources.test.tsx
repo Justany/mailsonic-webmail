@@ -86,14 +86,18 @@ describe('team templates in the manager', () => {
     fireEvent.click(screen.getByTestId('template-source-tab-team'));
     expect(screen.getByTestId('template-source-note')).toHaveTextContent('team_note');
     fireEvent.click(screen.getByRole('button', { name: 'add' }));
-    // A team template has no sending identity and no favourite.
+    // A team template keeps its sender as an address, and has no favourite.
     expect(screen.queryByText('favorite')).toBeNull();
     fireEvent.change(screen.getByPlaceholderText('name_placeholder'), { target: { value: 'For the team' } });
+    fireEvent.change(screen.getByLabelText('identity'), { target: { value: 'mailbox' } });
     fireEvent.click(screen.getByRole('button', { name: 'create' }));
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
     expect(save.mock.calls[0][0]).toBe('a1');
     expect(save.mock.calls[0][1]).toBe('g1');
-    expect(save.mock.calls[0][2]).toMatchObject({ name: 'For the team' });
+    expect(save.mock.calls[0][2]).toMatchObject({
+      name: 'For the team',
+      sender: { mode: 'mailbox', email: 'team@example.org' },
+    });
   });
 
   it('keeps what the user typed when the server refuses it', async () => {
@@ -138,6 +142,18 @@ describe('team templates in the manager', () => {
     expect((screen.getByPlaceholderText('name_placeholder') as HTMLInputElement).value).toBe('My change');
     // The edit started from the version the user saw.
     expect(save.mock.calls[0][3]).toBe('2026-01-01T00:00:00.000Z');
+  });
+
+  it('asks before going to another list drops what was typed', async () => {
+    render(<TemplateManagerModal isOpen onClose={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: 'add' }));
+    fireEvent.change(screen.getByPlaceholderText('name_placeholder'), { target: { value: 'Half done' } });
+    const team = screen.getByTestId('template-source-tab-team');
+    fireEvent.click(team);
+    const discard = await screen.findByRole('button', { name: 'discard' });
+    expect(team).toHaveAttribute('aria-selected', 'false');
+    fireEvent.click(discard);
+    await waitFor(() => expect(team).toHaveAttribute('aria-selected', 'true'));
   });
 
   it('moves between the lists with the arrow keys, as a tab list', () => {

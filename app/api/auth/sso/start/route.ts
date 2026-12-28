@@ -1,37 +1,32 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { logger } from '@/lib/logger';
-import { encryptPayload } from '@/lib/auth/crypto';
 import { generateCodeVerifierServer, generateCodeChallengeServer, generateStateServer } from '@/lib/oauth/pkce-server';
 import { getRequiredConfig, getDiscoveryValidator } from '@/lib/oauth/token-exchange';
 import { discoverOAuth } from '@/lib/oauth/discovery';
 import { signInIssuerRule } from '@/lib/oauth/sign-in-servers';
-import { loggableError } from '@/lib/oauth/answer-summary';
 import { getOauthScopes, refreshTokenCookieName, refreshTokenServerCookieName } from '@/lib/oauth/tokens';
 import { refreshTokenServer } from '@/lib/oauth/slot-renewal';
 import { withProviderDataScopes } from '@/lib/oauth/scopes';
 import { MAX_ACCOUNT_SLOTS } from '@/lib/account-utils';
-import { getCookieOptions } from '@/lib/oauth/cookie-config';
 import { hasSessionSecret } from '@/lib/auth/session-secret';
 import { configManager } from '@/lib/admin/config-manager';
+import { loginServerOfHost } from '@/lib/admin/login-server';
 import { rejectCrossOriginRequest } from '@/lib/security/same-origin';
 import { rejectNonJsonBody } from '@/app/api/auth/json-request';
 import { desktopHandoffTarget, isMobileCodeChallenge, mobileHandoffTarget } from '@/lib/auth/mobile-handoff';
 import { desktopHandoffEnabled } from '@/lib/auth/desktop-handoff-server';
 import { holdWebAppSignIn, newWebAppState, reserveWebAppStart } from '@/lib/auth/web-app-handoff';
 import { loginClientAddress } from '@/lib/auth/client-address';
-import { isHandoffCodeChallenge } from '@/lib/auth/handoff-store';
 import { isStoreUnavailable, storeUnavailableResponse } from '@/lib/auth/store-unavailable';
+import { writeSsoPending } from '@/lib/auth/sso-pending';
+import { internalServerError, invalidJsonBody } from '@/lib/api/responses';
+import { readJsonBody } from '@/lib/api/json-body';
+import { configuredJmapServers } from '@/lib/stalwart/upstream';
+import { extraAccountOnlyServer, phoneSignInRefused, primarySignInRequired } from '@/lib/auth/extra-account';
 
-const SSO_PENDING_COOKIE = 'sso_pending';
 const WEB_APP_CALLBACK_PATH = /^(\/[A-Za-z0-9._~-]+)*\/[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*\/auth\/callback$/;
 const LOGIN_HINT = /^[!-~\u00a0-\uffff]{1,320}$/;
-const SSO_PENDING_MAX_AGE = 300; // 5 minutes
-
-// Only the mobile app's own callback link may flow through the mobile
-// handoff path (lib/auth/mobile-handoff.ts); without the guard the SSO
-// complete route would be coerced into returning tokens to whatever
-// caller-controlled URL the attacker chose.
 
 /**
  * A re-auth mints the grant a paired phone keeps using. Providers such as
@@ -58,6 +53,8 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'SESSION_SECRET is required for SSO' }, { status: 500 });
     }
 
+    const json = await readJsonBody(request);
+    if (json == null) return invalidJsonBody();
     const {
       redirect_uri,
       locale,
@@ -72,7 +69,7 @@ export async function POST(request: NextRequest) {
       web_app_code_challenge: rawWebAppCodeChallenge,
       login_hint: rawLoginHint,
       select_account: selectAccount,
-    } = await request.json();
+    } = json;
 
     // `reauth` drives the step-up flow for device pairing: it forces a fresh
     // IdP login (prompt=login) and the /reauth/sso/complete handler sets the
@@ -112,7 +109,7 @@ export async function POST(request: NextRequest) {
     }
 
     const webAppChallenge = rawWebAppCodeChallenge != null && rawWebAppCodeChallenge !== '' ? rawWebAppCodeChallenge : null;
-    if (webAppChallenge !== null && (!isHandoffCodeChallenge(webAppChallenge) || mobileRedirectUri || mobileState || isReauth)) {
+    if (webAppChallenge !== null && (!isMobileCodeChallenge(webAppChallenge) || mobileRedirectUri || mobileState || isReauth)) {
       return NextResponse.json({ error: 'Invalid web_app_code_challenge' }, { status: 400 });
     }
     if (webAppChallenge !== null && !(await reserveWebAppStart(loginClientAddress(request)))) {
@@ -128,6 +125,12 @@ export async function POST(request: NextRequest) {
     const reauthSlot =
       typeof rawSlot === 'number' && Number.isInteger(rawSlot) && rawSlot >= 0 && rawSlot < MAX_ACCOUNT_SLOTS ? rawSlot : 0;
     let serverId = typeof bodyServerId === 'string' && bodyServerId ? bodyServerId : null;
+    // A host bound to a server (#2273) signs in there, whatever the request
+    // names. A step-up stays with the account's own server.
+    if (!isReauth) {
+      await configManager.ensureLoaded();
+      serverId = loginServerOfHost(request)?.id ?? serverId;
+    }
     if (!serverId && isReauth) {
       // The server that issued the slot's refresh token, as its sealed stamp
       // says (lib/oauth/slot-renewal.ts). Cookies that disagree with it name
@@ -159,7 +162,20 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Invalid redirect_uri' }, { status: 400 });
     }
 
-    const { clientId, discoveryUrl, resource, serverId: configuredServerId } = getRequiredConfig(serverId);
+    const { clientId, discoveryUrl, resource, serverId: configuredServerId, serverUrl } = getRequiredConfig(serverId);
+    // The phone app never gets a server that is only an extra account, so
+    // its sign-in and the step-up that pairs one aren't sent to the provider
+    // (lib/auth/extra-account.ts).
+    const forPhone = isReauth || (mobileRedirectUri !== null && !!mobileHandoffTarget(mobileRedirectUri));
+    if (forPhone && (await phoneSignInRefused({ serverId: configuredServerId, serverUrl }))) {
+      return primarySignInRequired();
+    }
+    // Nor is the desktop app's: the browser it opened can't know what the app
+    // is signed in to.
+    if (mobileRedirectUri && desktopHandoffTarget(mobileRedirectUri)
+      && extraAccountOnlyServer(serverUrl, configuredJmapServers())) {
+      return primarySignInRequired();
+    }
     const pendingServerId = webAppChallenge ? configuredServerId : serverId;
     // Only metadata whose issuer passes the sign-in rule (signInIssuerRule):
     // /complete checks the callback's `iss` against it.
@@ -201,12 +217,7 @@ export async function POST(request: NextRequest) {
     if (webAppChallenge) {
       await holdWebAppSignIn(state, pendingData, webAppChallenge);
     } else {
-      const encrypted = encryptPayload(pendingData, 'sso-pending');
-      const baseCookieOpts = getCookieOptions();
-      cookieStore.set(SSO_PENDING_COOKIE, encrypted, {
-        ...baseCookieOpts,
-        maxAge: SSO_PENDING_MAX_AGE,
-      });
+      writeSsoPending(cookieStore, pendingData);
     }
 
     // Build authorize URL. OAUTH_AUTHORIZE_URL, when set, overrides only the
@@ -243,7 +254,7 @@ export async function POST(request: NextRequest) {
     // the IdP to re-authenticate even if it has an active session; honoring it
     // depends on the IdP supporting this OIDC param. Deliberately no max_age=0:
     // some IdPs (Authelia) re-evaluate max_age at the consent step and loop
-    // back to login forever, and nothing on our side reads auth_time.
+    // back to login forever.
     // The same after a forgotten app lock PIN: the provider's session outlived it, and
     // someone at the device shouldn't walk back in through it (lib/app-lock/sign-out.ts).
     if (isReauth || freshLogin === true) {
@@ -256,7 +267,6 @@ export async function POST(request: NextRequest) {
     });
   } catch (error) {
     if (isStoreUnavailable(error)) return storeUnavailableResponse();
-    logger.error('SSO start error', { error: loggableError(error) });
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
+    return internalServerError('SSO start error', error);
   }
 }

@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
+import { envFlag } from '@/lib/env-flag';
 
 /**
  * Admin data directories.
@@ -58,18 +59,18 @@ export function getStatePath(filename: string): string {
   return path.join(getStateDir(), filename);
 }
 
-export async function ensureConfigDir(): Promise<void> {
-  const dir = getConfigDir();
+async function ensureDir(dir: string): Promise<void> {
   if (!existsSync(dir)) {
     await mkdir(dir, { recursive: true });
   }
 }
 
+export async function ensureConfigDir(): Promise<void> {
+  await ensureDir(getConfigDir());
+}
+
 export async function ensureStateDir(): Promise<void> {
-  const dir = getStateDir();
-  if (!existsSync(dir)) {
-    await mkdir(dir, { recursive: true });
-  }
+  await ensureDir(getStateDir());
 }
 
 // ─── Read-only mode ─────────────────────────────────────────────────────────
@@ -85,8 +86,7 @@ let cachedReadOnly: boolean | null = null;
  */
 export function isConfigReadOnly(): boolean {
   if (cachedReadOnly !== null) return cachedReadOnly;
-  const v = (process.env.ADMIN_CONFIG_READONLY || '').toLowerCase();
-  cachedReadOnly = v === 'true' || v === '1' || v === 'yes';
+  cachedReadOnly = envFlag('ADMIN_CONFIG_READONLY') === true;
   return cachedReadOnly;
 }
 

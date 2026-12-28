@@ -9,6 +9,8 @@ import { isStorageFailure, migrate, type StorageAdapter } from '../storage';
 import { answerRequest, buildMethodTable } from './responder';
 import { TransportError, type JmapResponse, type JmapTransport, type MethodCall, type StoreSession } from './transport';
 import { CORE_MIGRATIONS, metaGet, metaSet } from './core-schema';
+import { accountsToForget } from './unlisted';
+import { errorMessage } from '@/lib/error-message';
 
 export interface AccountEngineOptions {
   account: string;
@@ -54,6 +56,8 @@ export class AccountEngine {
   private readonly sleep: (ms: number) => Promise<void>;
   private invertedKeywordSort: boolean;
   private closed = false;
+  /** Ends the waits under way: closing the account doesn't sit out what a busy server asked for. */
+  private readonly waits = new Set<() => void>();
   private online = true;
   private running: Promise<void> | null = null;
   private again = false;
@@ -142,7 +146,7 @@ export class AccountEngine {
         return false;
       }
       // What's kept stays as it is, and this runs again at the next pass.
-      this.emitter({ type: 'error', account: this.account, area: 'scope', message: error instanceof Error ? error.message : String(error) });
+      this.emitter({ type: 'error', account: this.account, area: 'scope', message: errorMessage(error) });
       return true;
     }
     if (ctx.stopped()) return !this.closed;
@@ -258,6 +262,7 @@ export class AccountEngine {
   private async runOnce(): Promise<void> {
     if (!this.online) return;
     const ctx = this.syncContext();
+    if (!(await this.forgetUnlisted(ctx))) return;
     const jmapAccounts = Object.keys(this.session.accounts);
     for (const syncer of this.syncers) {
       for (const jmap of jmapAccounts) {
@@ -272,6 +277,30 @@ export class AccountEngine {
     if (!this.closed && this.online) this.emitter({ type: 'synced', account: this.account, at: this.now() });
   }
 
+  /** Takes away what's kept of accounts the session no longer lists. False when the run should end. */
+  private async forgetUnlisted(ctx: SyncContext): Promise<boolean> {
+    try {
+      for (const jmap of await accountsToForget(ctx)) {
+        for (const area of this.areas) {
+          await area.forgetAccount?.(ctx, jmap);
+          if (ctx.stopped()) return false;
+        }
+        this.db.transaction(() => {
+          this.db.run('DELETE FROM object WHERE jmap = ?', [jmap]);
+          this.db.run('DELETE FROM sync_state WHERE jmap = ?', [jmap]);
+        });
+      }
+    } catch (error) {
+      if (isStorageFailure(error)) {
+        this.noteStorageFailure(error);
+        return false;
+      }
+      // The next pass tries again. It doesn't hold up the accounts still listed.
+      this.emitter({ type: 'error', account: this.account, area: 'unlisted', message: errorMessage(error) });
+    }
+    return true;
+  }
+
   /** False when the run should end: no network, no credentials. */
   private async runSyncer(ctx: SyncContext, syncer: Syncer, jmap: string): Promise<boolean> {
     for (let attempt = 0; ; attempt += 1) {
@@ -282,7 +311,8 @@ export class AccountEngine {
         if (error instanceof TransportError) {
           if (error.kind === 'network' || error.kind === 'auth') return false;
           if (error.kind === 'rate' && attempt < RATE_RETRIES) {
-            await this.sleep(error.retryAfterMs ?? RATE_BACKOFF_MS * 2 ** attempt);
+            await this.wait(error.retryAfterMs ?? RATE_BACKOFF_MS * 2 ** attempt);
+            if (this.closed) return false;
             continue;
           }
         }
@@ -296,11 +326,23 @@ export class AccountEngine {
           type: 'error',
           account: this.account,
           area: syncer.name,
-          message: error instanceof Error ? error.message : String(error),
+          message: errorMessage(error),
         });
         return true;
       }
     }
+  }
+
+  private wait(ms: number): Promise<void> {
+    if (this.closed) return Promise.resolve();
+    return new Promise((resolve) => {
+      const end = () => {
+        this.waits.delete(end);
+        resolve();
+      };
+      this.waits.add(end);
+      void this.sleep(ms).then(end);
+    });
   }
 
   private noteStorageFailure(error: unknown): void {
@@ -311,7 +353,7 @@ export class AccountEngine {
       type: 'error',
       account: this.account,
       area: STORAGE_ERROR_AREA,
-      message: error instanceof Error ? error.message : String(error),
+      message: errorMessage(error),
     });
   }
 
@@ -331,7 +373,7 @@ export class AccountEngine {
       stopped: () => this.closed || !this.online || this.scopeChanged,
       requestSync: () => this.requestSync(),
       syncWanted: () => this.again,
-      pause: this.sleep,
+      pause: (ms) => this.wait(ms),
       syncState: (jmap, type) => this.syncState(jmap, type),
       setSyncState: (jmap, type, row) => this.setSyncState(jmap, type, row),
       overlay: (jmap, type, records) => this.overlay(jmap, type, records),
@@ -392,6 +434,7 @@ export class AccountEngine {
     this.closed = true;
     // A large download could otherwise hold up removing the account.
     this.transport.abort?.();
+    for (const end of [...this.waits]) end();
     await this.running?.catch(() => {});
   }
 }

@@ -1,10 +1,11 @@
 'use client';
 
-import { useState, useRef, useEffect, useLayoutEffect, useMemo } from 'react';
+import { useState, useRef, useLayoutEffect, useMemo } from 'react';
 import { popoverShift } from '@/lib/popover-shift';
+import { useOutsidePress } from '@/hooks/use-dismiss';
 import { useTranslations } from 'next-intl';
 import { Plus, Tag, X } from '@/components/icons';
-import { cn } from '@/lib/utils';
+import { cn } from '@/lib/cn';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useIdentityStore } from '@/stores/identity-store';
@@ -39,6 +40,7 @@ export function SubAddressHelper({
   hideTrigger = false,
 }: SubAddressHelperProps) {
   const t = useTranslations('identities.sub_address');
+  const tCommon = useTranslations('common');
   const [ownOpen, setOwnOpen] = useState(false);
   const isOpen = open ?? ownOpen;
   const setIsOpen = (next: boolean) => {
@@ -48,6 +50,7 @@ export function SubAddressHelper({
   const [tag, setTag] = useState('');
   const [error, setError] = useState<string | null>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
   const { subAddress, addRecentTag, addTagSuggestion } = useIdentityStore();
   const subAddressDelimiter = useSettingsStore((state) => state.subAddressDelimiter);
@@ -66,20 +69,8 @@ export function SubAddressHelper({
   const preview = tag ? generateSubAddress(baseEmail, tag, subAddressDelimiter) : baseEmail;
 
   // Close popover when clicking outside
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
-        setIsOpen(false);
-      }
-    };
+  useOutsidePress(isOpen, [popoverRef, triggerRef], () => setIsOpen(false));
 
-    if (isOpen) {
-      // Its own document: in the desktop app a dialog has a window of its own.
-      const doc = popoverRef.current?.ownerDocument ?? document;
-      doc.addEventListener('mousedown', handleClickOutside);
-      return () => doc.removeEventListener('mousedown', handleClickOutside);
-    }
-  }, [isOpen]);
 
   // Anchored to its button, it would run off the left of a phone's screen.
   useLayoutEffect(() => {
@@ -135,20 +126,17 @@ export function SubAddressHelper({
     setError(null);
   };
 
-  const handleUseAddress = () => {
-    if (!tag) return;
-    handleSelectTag(tag);
-  };
-
   return (
     <div className="relative">
-      {/* Trigger Button */}
       {!hideTrigger && (
         <Button
+          ref={triggerRef}
           type="button"
           variant="ghost"
           size="sm"
           onClick={() => setIsOpen(!isOpen)}
+          aria-haspopup="dialog"
+          aria-expanded={isOpen}
           disabled={disabled}
           title={t('button_tooltip')}
           className="h-8 px-2"
@@ -182,6 +170,8 @@ export function SubAddressHelper({
               {t('popover_title')}
             </h3>
             <button
+              type="button"
+              aria-label={tCommon('close')}
               onClick={() => setIsOpen(false)}
               className="p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
             >
@@ -201,7 +191,7 @@ export function SubAddressHelper({
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && tag && !error) {
                   e.preventDefault();
-                  handleUseAddress();
+                  handleSelectTag(tag);
                 }
               }}
             />
@@ -267,7 +257,7 @@ export function SubAddressHelper({
 
           {/* Use Address Button */}
           <Button
-            onClick={handleUseAddress}
+            onClick={() => handleSelectTag(tag)}
             disabled={!tag || !!error}
             className="w-full"
             size="sm"

@@ -5,9 +5,8 @@ import type { Mailbox } from '@/lib/jmap/types';
 import { useAuthStore } from '@/stores/auth-store';
 import { useEmailStore } from '@/stores/email-store';
 import { useSettingsStore } from '@/stores/settings-store';
-import { usePluginStore } from '@/stores/plugin-store';
-import { useThemeStore } from '@/stores/theme-store';
 import { DEFAULT_SEARCH_FILTERS } from '@/lib/jmap/search-utils';
+import { stubAppStart } from './helpers/app-start';
 
 // The Delete key on a selection in the unified Trash deletes for good. Its
 // folder id is virtual, so the lookup by id found nothing and the delete
@@ -57,10 +56,7 @@ const inbox = { id: 'inbox', name: 'Inbox', role: 'inbox', totalEmails: 0, unrea
 
 beforeEach(() => {
   shortcuts.calls = [];
-  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('Unexpected network request')));
-  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
-  usePluginStore.setState({ initializePlugins: vi.fn().mockResolvedValue(undefined) });
-  useThemeStore.setState({ syncServerThemes: vi.fn().mockResolvedValue(undefined) });
+  stubAppStart();
   const client = {
     getAccountId: () => 'acc', getUsername: () => 'a@example.org',
     getSieveAccountId: () => null, hasDelayedSend: () => false, getSession: () => null,
@@ -72,7 +68,9 @@ beforeEach(() => {
   });
   useSettingsStore.setState({ enableUnifiedMailbox: false, deleteAction: 'trash', confirmBulkDelete: false } as never);
   useEmailStore.setState({
-    emails: [], selectedEmail: null, selectedMailbox: '__unified_trash__', selectedKeyword: null, mailboxes: [inbox, trash],
+    // In Trash: a delete decides by where each message is, whatever the view's id names.
+    emails: ['p', 'q'].map((id) => ({ id, threadId: id, mailboxIds: { trash: true }, keywords: {}, receivedAt: '2026-10-01T00:00:00Z' })),
+    selectedEmail: null, selectedMailbox: '__unified_trash__', selectedKeyword: null, mailboxes: [inbox, trash],
     viewingAccountId: null, accountMailboxes: {}, isUnifiedView: true, unifiedRole: 'trash',
     isScheduledView: false, isLoadingEmail: false, isLoading: false, searchQuery: '',
     searchFilters: { ...DEFAULT_SEARCH_FILTERS }, searchMailboxId: '', isAdvancedSearchOpen: false,
@@ -96,6 +94,6 @@ describe('Delete key in the unified Trash', () => {
     act(() => { done = onDelete(); });
     fireEvent.click(await screen.findByRole('button', { name: 'reader_actions.delete_forever' }));
     await act(() => done);
-    await waitFor(() => expect(useEmailStore.getState().batchDelete).toHaveBeenCalledWith(expect.anything(), true));
+    await waitFor(() => expect(useEmailStore.getState().batchDelete).toHaveBeenCalledWith(expect.anything(), undefined, expect.any(Set)));
   });
 });

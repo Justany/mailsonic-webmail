@@ -24,7 +24,7 @@ vi.mock('@/lib/admin/config-manager', () => ({
     ensureLoaded: async () => {},
     getPolicy: () => ({
       restrictions: {}, features: {}, defaults: {}, themePolicy: {},
-      forceEnabledPlugins: [], approvedPlugins: [], forceEnabledThemes: [],
+      forceEnabledPlugins: [], forceEnabledThemes: [],
       organisation: { disclaimer: { html: '<p>Acme GmbH</p>', text: 'Acme GmbH' } },
       scopes: SCOPES,
     }),
@@ -46,11 +46,11 @@ beforeEach(() => {
 });
 
 describe('GET /api/admin/policy scopes', () => {
-  it('gives visitors who are not signed in no scopes and no organisation settings', async () => {
+  it('gives visitors who are not signed in no scopes, and of the organisation only whether push goes without content', async () => {
     who.signedIn = false;
     const body = await get();
     expect(body.scopes).toEqual([]);
-    expect(body.organisation).toBeUndefined();
+    expect(body.organisation).toEqual({ devices: { pushWithoutContent: false } });
   });
 
   it('gives a signed-in user only the scopes of their domains', async () => {

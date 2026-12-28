@@ -5,7 +5,8 @@
 // ui.openExternalUrl. A link check that warned in the reader was no check.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { clearAllHooks, pluginErrorTracker, uiHooks } from '@/lib/plugin-hooks';
+import { clearAllHooks, uiHooks } from '@/lib/plugin-hooks';
+import { pluginErrorTracker } from '@/lib/plugin-hook-bus';
 import { gateLinkClick, linkText, openExternalLink, resolveExternalLink } from '@/lib/plugin-hook-result';
 import { LinkifiedText } from '@/components/ui/linkified-text';
 import { ReaderViewDialog } from '@/components/email/reader-view-dialog';
@@ -137,7 +138,7 @@ describe("other plugins' ui.openExternalUrl", () => {
       { id: 'chat', name: 'Chat', url: 'https://chat.example.com/', icon: 'Globe', openMode: 'inline', showOnMobile: false },
     ] as never } });
     const shown: { src?: string }[] = [];
-    useSidebarAppFramesStore.setState({ frames: [], shown: null, hosts: [{ id: 5, show: (app) => { shown.push(app); } }] });
+    useSidebarAppFramesStore.setState({ frames: [], shown: [], hosts: [{ id: 5, show: (app) => { shown.push(app); } }] });
     const open = vi.spyOn(window, 'open').mockReturnValue(null);
     const caller = { id: 'p1', name: 'p1', version: '1', author: '', description: '', type: 'hook', permissions: [], entrypoint: 'index.js', enabled: true, status: 'running', settings: {} } as never;
     const activation = { isActive: false };
@@ -161,7 +162,7 @@ describe("other plugins' ui.openExternalUrl", () => {
     } finally {
       delete (navigator as unknown as Record<string, unknown>).userActivation;
       usePolicyStore.setState({ policy });
-      useSidebarAppFramesStore.setState({ frames: [], shown: null, hosts: [] });
+      useSidebarAppFramesStore.setState({ frames: [], shown: [], hosts: [] });
     }
   });
 });

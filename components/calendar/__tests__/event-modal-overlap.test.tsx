@@ -2,11 +2,10 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import { EventModal } from '../event-modal';
 import type { Calendar, CalendarEvent } from '@/lib/jmap/types';
+import { openMoreOptions } from './helpers/event-editor';
 
 // The event form says which loaded events share its time (#1685). It's a
 // notice only: Save still works.
-
-vi.mock('../participant-availability', () => ({ ParticipantAvailability: () => null }));
 
 const rights = {
   mayReadFreeBusy: true, mayReadItems: true, mayWriteAll: true, mayWriteOwn: true,
@@ -66,6 +65,7 @@ describe('EventModal overlap notice', () => {
   it('says nothing once the event is shown as free', () => {
     renderNew([other('a', '2026-11-20T10:30:00')]);
     expect(notices()).not.toBeNull();
+    openMoreOptions();
     fireEvent.change(document.querySelector('select[id$="show_as"]')!, { target: { value: 'free' } });
     expect(notices()).toBeNull();
   });

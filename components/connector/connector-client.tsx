@@ -6,11 +6,10 @@ import { useConfig } from '@/hooks/use-config';
 import { resolveTarget, type ResolveResult } from '@/lib/connector/registry';
 import { appPath } from '@/lib/deep-links';
 import { replaceWindowLocation } from '@/lib/browser-navigation';
+import { isEmbedded } from '@/lib/iframe-bridge';
 import { productName } from '@/lib/product-name';
 import { CONNECTOR_SURFACES } from '@/lib/boot-skeleton/surfaces';
 import { RouteSkeleton } from '@/components/boot-skeleton/route-skeleton';
-
-const APP_VERSION = process.env.NEXT_PUBLIC_APP_VERSION || '';
 
 /**
  * Resolves a connector link and sends the browser to the real surface.
@@ -39,16 +38,27 @@ export function ConnectorClient({ target }: { target: string }) {
 
   const destination = useMemo(() => {
     if (result?.kind !== 'ok') return null;
-    return { url: appPath(result.resolution.path) };
+    // Embedded in another site the admin area doesn't show: a link opens it in a window of its own.
+    return { url: appPath(result.resolution.path), ownWindow: !!result.resolution.admin && isEmbedded() };
   }, [result]);
 
   useEffect(() => {
-    if (!destination) return;
+    if (!destination || destination.ownWindow) return;
     // Nothing is appended to the URL. An admin who is not signed in gets
     // bounced by the admin layout, which parks this destination in its own
     // `?next=` - adding one here would nest inside that one and be refused.
     replaceWindowLocation(destination.url);
   }, [destination]);
+
+  if (destination?.ownWindow) {
+    return (
+      <Shell>
+        <a href={destination.url} target="_blank" rel="noopener noreferrer" className={LINK}>
+          {t('open_app', { name })}
+        </a>
+      </Shell>
+    );
+  }
 
   if (result === null || result.kind === 'ok') {
     // The page the link opens, as its skeleton: the boot script has already
@@ -67,7 +77,7 @@ export function ConnectorClient({ target }: { target: string }) {
       <Shell>
         <h1 className="text-xl font-medium text-foreground">{t('unknown_title', { name })}</h1>
         <p className="mt-3 text-sm text-muted-foreground">
-          {t('unknown_body', { name, version: APP_VERSION || '?' })}
+          {t('unknown_body', { name })}
         </p>
         <Actions name={name} />
       </Shell>
@@ -86,13 +96,15 @@ export function ConnectorClient({ target }: { target: string }) {
   );
 }
 
+const LINK = 'inline-flex h-9 items-center rounded-sm border border-border px-4 text-sm hover:bg-muted';
+
 function Actions({ name }: { name: string }) {
   const t = useTranslations('connector_link');
   return (
     <p className="mt-6">
       <a
         href={appPath('/mail')}
-        className="inline-flex h-9 items-center rounded-sm border border-border px-4 text-sm hover:bg-muted"
+        className={LINK}
       >
         {t('open_app', { name })}
       </a>

@@ -9,7 +9,7 @@ import { EventContextMenu } from '../event-context-menu';
 import { useAccountStore } from '@/stores/account-store';
 import { useCalendarStore } from '@/stores/calendar-store';
 import { useTaskStore } from '@/stores/task-store';
-import { buildCopyToCalendarData, copyTargetsFor, distinctAccountDefaultColors } from '@/lib/calendar-targets';
+import { buildCopyToCalendarData, copyTargetsFor, distinctAccountDefaultColors, eventTargets } from '@/lib/calendar-targets';
 import type { AddressBook, Calendar, CalendarEvent } from '@/lib/jmap/types';
 import { ContactForm } from '@/components/contacts/contact-form';
 import { AddressBookPickerDialog } from '@/components/contacts/address-book-picker-dialog';
@@ -19,7 +19,6 @@ import { AddressBookPickerDialog } from '@/components/contacts/address-book-pick
 // display name, offered A's task-only "To-do" for events, and preselected
 // A's calendar while B was on screen.
 
-vi.mock('../participant-availability', () => ({ ParticipantAvailability: () => null }));
 vi.mock('@/components/ui/dialog', () => ({
   Dialog: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
 }));
@@ -109,6 +108,31 @@ describe('quick create (pim-p2-3)', () => {
   });
 });
 
+describe("a group's calendar next to the user's own", () => {
+  const team = cal('team', 'Team', 'login-b', { isDefault: true, isShared: true });
+  const own = cal('d', 'Private', 'login-b', { isDefault: true, isTasksOnly: true });
+  const open = (list: Calendar[]) => {
+    render(<EventModal calendars={list} onSave={vi.fn()} onClose={vi.fn()} currentUserEmails={['pim-b@example.org']} />);
+    const select = editorSelect();
+    return { value: select?.value, options: Array.from(select?.options ?? []).map((o) => o.value) };
+  };
+
+  it('offers and preselects the own calendar while it holds only tasks', () => {
+    expect(open([team, own])).toEqual({ value: own.id, options: [team.id, own.id] });
+  });
+
+  it("keeps the group's calendar preselected when it was picked last", () => {
+    useCalendarStore.setState({ lastEventCalendarIds: { 'login-b': team.id } });
+    expect(open([team, own]).value).toBe(team.id);
+  });
+
+  it('offers the only own calendar also when it is not marked as default', () => {
+    const plain = { ...own, isDefault: false };
+    expect(eventTargets([team, plain])).toEqual([team, plain]);
+    expect(eventTargets([team, plain, { ...own, id: 'work', isDefault: false, isTasksOnly: false }]).map((c) => c.id)).toEqual([team.id, 'work']);
+  });
+});
+
 describe('import (pim-p2-2, p2-4)', () => {
   it("leaves the task list out and preselects the active account's calendar", async () => {
     const client = {
@@ -145,6 +169,16 @@ describe('sidebar (pim-p2-3)', () => {
     useCalendarStore.setState({ viewMode: 'week' } as never);
     render(<CalendarSidebarPanel calendars={calendars} selectedCalendarIds={[]} onToggleVisibility={() => {}} multiAccountMode />);
     expect(screen.getAllByTestId('calendar-account-group').map((el) => el.textContent)).toEqual(['pim-b@example.org', 'pim@example.org']);
+  });
+
+  it("says whether an account's group is open (aria-expanded on its heading)", () => {
+    useCalendarStore.setState({ viewMode: 'week' } as never);
+    render(<CalendarSidebarPanel calendars={calendars} selectedCalendarIds={[]} onToggleVisibility={() => {}} multiAccountMode />);
+    const heading = () => screen.getAllByTestId('calendar-account-group')[1].closest('button')!;
+    const before = heading().getAttribute('aria-expanded');
+    expect(['true', 'false']).toContain(before);
+    fireEvent.click(heading());
+    expect(heading()).toHaveAttribute('aria-expanded', before === 'true' ? 'false' : 'true');
   });
 
   it("gives the second account's default calendar a colour of its own", () => {
@@ -189,6 +223,7 @@ describe('copy to the other account (pim-p2-16)', () => {
         copyTo={[{ address: 'pim@example.org', onCopy }]}
       />,
     );
+    act(() => { fireEvent.click(screen.getByTestId('ctx-more')); });
     act(() => { fireEvent.click(screen.getByText('copy_to_account')); });
     expect(onCopy).toHaveBeenCalledTimes(1);
   });
@@ -210,7 +245,7 @@ describe('address book choosers (pim-p2-3)', () => {
 
   it('groups the contact form\'s address books by account address', () => {
     render(<ContactForm addressBooks={books} onSave={vi.fn()} onCancel={vi.fn()} />);
-    expect(groupsOf(screen.getByLabelText('section_address_book')).map((g) => g.label)).toEqual(['pim-b@example.org', 'pim@example.org']);
+    expect(groupsOf(screen.getByLabelText('save_to')).map((g) => g.label)).toEqual(['pim-b@example.org', 'pim@example.org']);
   });
 
   it('heads the Move to picker with each account address', () => {

@@ -10,6 +10,7 @@
 //   composer.replaceSelection(id, content, opts) compose:write
 //   composer.replaceBody(id, content, opts)     compose:write
 //   composer.setSubject(id, subject)            compose:write
+//   composer.addFileLinks(id, links, service)   compose:write
 //   composer.attach(id, file)                   email:blob-write
 //
 // `content` is { text } or { html }. HTML goes through the same sanitiser as
@@ -17,11 +18,13 @@
 // leave the signature, the quote and inline images in place.
 
 import type { ComposerAttachmentData, ComposerSnapshot, InstalledPlugin } from '../plugin-types';
+import type { ApiMethods } from './api-method';
 import { sanitizePluginBodyHtml } from '../email-sanitization';
+import { readFileBlock } from '../compose/file-links';
 import { htmlToPlainText } from '../html-to-text';
 import { captureComposer, composerHandle, type ComposerHandle } from './composer-registry';
 import { textToEditorHtml } from './editor-html';
-import { MAX_PLUGIN_FETCH_BYTES, readBoolean, readId, readObject, readString, withinRate } from './host-api-input';
+import { MAX_PLUGIN_FETCH_BYTES, readBoolean, readId, readObject, readString, assertWithinRate } from './host-api-input';
 
 const MAX_CONTENT = 512 * 1024;
 const EDITS_PER_MINUTE = 60;
@@ -44,9 +47,7 @@ function readContent(method: string, value: unknown): { html: string; text: stri
 }
 
 function rateLimited(method: string, plugin: InstalledPlugin): void {
-  if (!withinRate('composer-edit', plugin.id, EDITS_PER_MINUTE)) {
-    throw new Error(`${method}: at most ${EDITS_PER_MINUTE} edits a minute`);
-  }
+  assertWithinRate(method, 'composer-edit', plugin.id, EDITS_PER_MINUTE, 'edits a minute');
 }
 
 export function doComposerGetBody(_plugin: InstalledPlugin, id: unknown): { html: string; text: string } {
@@ -113,6 +114,16 @@ export function doComposerSetSubject(plugin: InstalledPlugin, id: unknown, subje
   return handle.setSubject(text);
 }
 
+/** Files on a file service the message links to: a row each, with a Download button, at the end of the message. */
+export function doComposerAddFileLinks(plugin: InstalledPlugin, id: unknown, links: unknown, service: unknown): boolean {
+  const method = 'composer.addFileLinks';
+  const handle = handleFor(method, id);
+  const files = readFileBlock(links, service, method);
+  if (!handle.addFileLinks) throw new Error(`${method}: this composer takes no file links`);
+  rateLimited(method, plugin);
+  return handle.addFileLinks(files);
+}
+
 /** Read a coherent draft snapshot without granting permission to send it. */
 export function doComposerGetSnapshot(_plugin: InstalledPlugin, id: unknown): ComposerSnapshot {
   const composerId = readId(id, 'composer.getSnapshot', 'composerId');
@@ -149,3 +160,18 @@ export async function doComposerAttach(plugin: InstalledPlugin, id: unknown, fil
   rateLimited(method, plugin);
   return handle.attach({ blobId, name, type, size: data.size });
 }
+
+/** The message being written, in a composer that handed the plugin its id. */
+export const COMPOSER_METHODS: ApiMethods = {
+  'composer.getBody': { permission: 'compose:read', run: (plugin, args) => doComposerGetBody(plugin, args[0]) },
+  'composer.getSnapshot': { permission: 'compose:read', run: (plugin, args) => doComposerGetSnapshot(plugin, args[0]) },
+  'composer.readAttachment': { permission: 'email:blob-read', run: (plugin, args) => doComposerReadAttachment(plugin, args[0], args[1]) },
+  'composer.getSelection': { permission: 'compose:read', run: (plugin, args) => doComposerGetSelection(plugin, args[0]) },
+  'composer.replaceSelection': { permission: 'compose:write', run: (plugin, args) => doComposerReplaceSelection(plugin, args[0], args[1], args[2]) },
+  'composer.replaceBody': { permission: 'compose:write', run: (plugin, args) => doComposerReplaceBody(plugin, args[0], args[1], args[2]) },
+  // The subject, as plain text, like an edit of the body.
+  'composer.setSubject': { permission: 'compose:write', run: (plugin, args) => doComposerSetSubject(plugin, args[0], args[1]) },
+  'composer.addFileLinks': { permission: 'compose:write', run: (plugin, args) => doComposerAddFileLinks(plugin, args[0], args[1], args[2]) },
+  // Attach a file the plugin uploaded (jmap.uploadBlob).
+  'composer.attach': { permission: 'email:blob-write', run: (plugin, args) => doComposerAttach(plugin, args[0], args[1]) },
+};

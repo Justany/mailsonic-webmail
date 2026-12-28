@@ -4,7 +4,8 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useTranslations } from "next-intl";
 import { Link } from "@/i18n/navigation";
 import { Puzzle } from "@/components/icons";
-import { useAuthStore, redirectToLogin, saveRedirectAfterLogin } from "@/stores/auth-store";
+import { useAuthStore } from "@/stores/auth-store";
+import { redirectToLogin, saveRedirectAfterLogin } from "@/stores/auth/login-redirect";
 import { useEmailStore } from "@/stores/email-store";
 import { usePluginStore } from "@/stores/plugin-store";
 import { NavigationRail } from "@/components/layout/navigation-rail";
@@ -23,7 +24,7 @@ import { useMountainViewShell } from "@/hooks/use-mountain-view-shell";
 import { useDocumentTitle } from "@/hooks/use-document-title";
 import { findPage, subscribePages } from "@/lib/plugin-sandbox/pages";
 import { offersForSlot, subscribe as subscribeSlots } from "@/lib/plugin-sandbox/registry";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/cn";
 import { PluginPageSkeleton, PluginPageSkeletonBody } from "@/components/boot-skeleton/plugin-page-skeleton";
 import { useSkeletonLabels } from "@/components/boot-skeleton/use-skeleton-labels";
 
@@ -44,11 +45,11 @@ export function PluginPageApp({ linkSegments = [] }: PluginPageAppProps) {
   const [pluginId = "", pageId = "", ...rest] = linkSegments;
   const subPath = rest.join("/");
 
-  const { isAuthenticated, logout, checkAuth, isLoading: authLoading } = useAuthStore();
+  const { isAuthenticated, logout, checkAuth, isLoading: authLoading, activeAccountId } = useAuthStore();
   const [initialCheckDone, setInitialCheckDone] = useState(
     () => useAuthStore.getState().isAuthenticated && !!useAuthStore.getState().client,
   );
-  const { quota, isPushConnected } = useEmailStore();
+  const { quota } = useEmailStore();
   const { showAppsModal, inlineApp, handleManageApps, handleInlineApp, closeInlineApp, closeAppsModal } = useSidebarApps();
   const isMobile = useIsMobile();
   const isEmbedded = useIsEmbedded();
@@ -108,7 +109,7 @@ export function PluginPageApp({ linkSegments = [] }: PluginPageAppProps) {
   if (available) {
     content = (
       <div className={cn("flex-1 min-h-0", fillsPage ? "flex flex-col overflow-hidden" : "overflow-y-auto")} data-plugin-page={`${pluginId}/${pageId}`}>
-        <PluginIframeSlot key={`${pluginId}/${pageId}`} pluginId={pluginId} slot="app-page" extraProps={extraProps} fill={fillsPage} />
+        <PluginIframeSlot key={`${pluginId}/${pageId}/${activeAccountId}`} account={activeAccountId} pluginId={pluginId} slot="app-page" extraProps={extraProps} fill={fillsPage} heightKey={pageId} hostShowsTitle={isMobile && !isEmbedded} />
       </div>
     );
   } else if (!pluginsReady) {
@@ -126,16 +127,18 @@ export function PluginPageApp({ linkSegments = [] }: PluginPageAppProps) {
           <Puzzle className="w-10 h-10 text-muted-foreground mx-auto" />
           <p className="text-sm font-medium text-foreground">{t("not_available_title")}</p>
           <p className="text-xs text-muted-foreground">{t("not_available_description")}</p>
-          <Link href="/" className="inline-block text-sm text-primary hover:underline underline-offset-2">
-            {t("back_to_mail")}
-          </Link>
+          {!isEmbedded && (
+            <Link href="/" className="inline-block text-sm text-primary hover:underline underline-offset-2">
+              {t("back_to_mail")}
+            </Link>
+          )}
         </div>
       </div>
     );
   }
 
   return (
-    <div className={cn("flex flex-col overflow-hidden pt-[var(--app-top-inset)]", mvShell ? "bg-[var(--mv-canvas)]" : "bg-background", isEmbedded ? "h-full" : "h-dvh")}>
+    <div className={cn("flex flex-col overflow-hidden", mvShell ? "bg-[var(--mv-canvas)]" : "bg-background", isEmbedded ? "h-full" : "h-dvh pt-[var(--app-top-inset)]")}>
       <AppTopBannerSlot />
       {mvShell && (
         <MvTopBar
@@ -153,7 +156,6 @@ export function PluginPageApp({ linkSegments = [] }: PluginPageAppProps) {
             <NavigationRail
               collapsed
               quota={quota}
-              isPushConnected={isPushConnected}
               onLogout={logout}
               onManageApps={handleManageApps}
               onInlineApp={handleInlineApp}

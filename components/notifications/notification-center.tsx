@@ -1,20 +1,24 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useFormatter, useTranslations } from "next-intl";
-import { AlertCircle, AlertTriangle, Bell, CheckCheck, ExternalLink, Puzzle, Trash2, X } from "@/components/icons";
+import { AlertCircle, AlertTriangle, Bell, CheckCheck, ExternalLink, Puzzle, X, ClearAll } from "@/components/icons";
+import { useAnchoredPosition } from "@/hooks/use-anchored-position";
+import { useEscapeKey, useOutsidePress } from "@/hooks/use-dismiss";
 import { useConfig } from "@/hooks/use-config";
 import { useFocusTrap } from "@/hooks/use-focus-trap";
-import { isDocumentRTL } from "@/i18n/direction";
 import { useRouter } from "@/i18n/navigation";
 import { parseMailPath } from "@/lib/deep-links";
 import { openMailLink } from "@/lib/desktop/mail-links";
 import { toastHooks } from "@/lib/plugin-hooks";
 import { gateLinkClick } from "@/lib/plugin-hook-result";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/cn";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
+import { ContextMenu, ContextMenuItem, ContextMenuSeparator, isContextMenuOpen } from "@/components/ui/context-menu";
+import { useContextMenu } from "@/hooks/use-context-menu";
+import { useMenuTarget } from "@/hooks/use-menu-target";
 import {
   selectUnreadCount,
   useNotificationCenterStore,
@@ -45,6 +49,7 @@ function EntryIcon({ entry }: { entry: CenterEntry }) {
  */
 export function NotificationPanel({ onClose, className, sheet = false }: { onClose: () => void; className?: string; sheet?: boolean }) {
   const t = useTranslations("notification_center");
+  const tCommon = useTranslations("files");
   const format = useFormatter();
   const router = useRouter();
   const { appName } = useConfig();
@@ -54,7 +59,16 @@ export function NotificationPanel({ onClose, className, sheet = false }: { onClo
   const markAllRead = useNotificationCenterStore((s) => s.markAllRead);
   const dismiss = useNotificationCenterStore((s) => s.dismiss);
   const clear = useNotificationCenterStore((s) => s.clear);
-  const [now] = useState(() => Date.now());
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, [entries]);
+  const entryMenu = useContextMenu<CenterEntry>();
+  const target = useMenuTarget(entryMenu);
+  const menuEntry = entryMenu.contextMenu.data;
+  const pick = (run: () => void) => () => { entryMenu.closeContextMenu(); run(); };
 
   // The router adds the locale and the mount prefix itself, so it gets the
   // bare path. A mail link goes to the mail page as the mention's Show does:
@@ -86,15 +100,18 @@ export function NotificationPanel({ onClose, className, sheet = false }: { onClo
         {/* Full screen on a phone it is a dialog of its own, titled like one. */}
         <h2 className={cn("flex-[1_0_auto] max-w-full truncate font-semibold", sheet ? "text-lg" : "text-sm")}>{t("title")}</h2>
         {/* On a phone the title keeps the room and the actions are icons: their
-            labels pushed the title out, and "Mark all as read" wrapped. */}
+            labels pushed the title out, and "Mark all as read" wrapped. An
+            empty list has nothing to mark or clear, so it shows neither. */}
+        {entries.length > 0 && <>
         <Button variant="ghost" size="xs" onClick={markAllRead} disabled={unread === 0} className="gap-1 px-2 text-xs text-muted-foreground shrink-0" title={t("mark_all_read")}>
           <CheckCheck className="w-4 h-4" />
           <span className={cn(sheet && "max-sm:sr-only")}>{t("mark_all_read")}</span>
         </Button>
         <Button variant="ghost" size="xs" onClick={clear} disabled={entries.length === 0} className="gap-1 px-2 text-xs text-muted-foreground shrink-0" title={t("clear")}>
-          <Trash2 className="w-4 h-4" />
+          <ClearAll className="w-4 h-4" />
           <span className={cn(sheet && "max-sm:sr-only")}>{t("clear")}</span>
         </Button>
+        </>}
         {sheet && (
           <IconButton size="icon-lg" label={t("close")} title="" onClick={onClose} className="text-muted-foreground">
             <X />
@@ -114,12 +131,12 @@ export function NotificationPanel({ onClose, className, sheet = false }: { onClo
                   <span className="flex items-baseline gap-2">
                     {/* The whole text, wrapped: an entry has nothing that shows more (#1834). */}
                     <span className={cn("flex-1 min-w-0 wrap-anywhere text-sm", !entry.read && "font-semibold")}>{entry.title}</span>
-                    <time dateTime={new Date(entry.time).toISOString()} className="flex-shrink-0 text-[0.6875rem] text-muted-foreground tabular-nums">
-                      {format.relativeTime(new Date(entry.time), now)}
+                    <time dateTime={new Date(entry.time).toISOString()} className="flex-shrink-0 text-2xs text-muted-foreground tabular-nums">
+                      {format.relativeTime(new Date(Math.min(entry.time, now)), now)}
                     </time>
                   </span>
                   {entry.body && <span className="block text-xs text-muted-foreground wrap-anywhere">{entry.body}</span>}
-                  <span className="block text-[0.6875rem] text-muted-foreground truncate">
+                  <span className="block text-2xs text-muted-foreground truncate">
                     {entry.level !== "info" && <span className="sr-only">{t(entry.level === "error" ? "level_error" : "level_warning")}: </span>}
                     {source}
                   </span>
@@ -130,7 +147,7 @@ export function NotificationPanel({ onClose, className, sheet = false }: { onClo
               </>
             );
             return (
-              <li key={entry.id} data-entry-source={entry.pluginId ?? "app"} data-entry-path={entry.path}>
+              <li key={entry.id} data-menu-row="" {...target(entry)} data-entry-source={entry.pluginId ?? "app"} data-entry-path={entry.path}>
                 <div className="flex items-start">
                   <button
                     type="button"
@@ -169,6 +186,18 @@ export function NotificationPanel({ onClose, className, sheet = false }: { onClo
           })}
         </ul>
       )}
+      {/* Over the panel, which is a dialog of its own kind. */}
+      <ContextMenu ref={entryMenu.menuRef} isOpen={entryMenu.contextMenu.isOpen} position={entryMenu.contextMenu.position} onClose={entryMenu.closeContextMenu} overDialog>
+        {menuEntry && (
+          <>
+            {(menuEntry.path || menuEntry.pluginId) && <ContextMenuItem icon={ExternalLink} label={tCommon("open")} onClick={pick(() => openEntry(menuEntry))} />}
+            <ContextMenuItem icon={X} label={t("dismiss")} onClick={pick(() => dismiss(menuEntry.id))} />
+            <ContextMenuSeparator />
+            <ContextMenuItem icon={CheckCheck} label={t("mark_all_read")} disabled={unread === 0} onClick={pick(markAllRead)} />
+            <ContextMenuItem icon={ClearAll} label={t("clear")} onClick={pick(clear)} />
+          </>
+        )}
+      </ContextMenu>
     </div>
   );
 }
@@ -207,28 +236,9 @@ export function NotificationBell({ placement, className }: { placement: "side" |
   const [open, setOpen] = useState(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
-  const [style, setStyle] = useState<React.CSSProperties>({});
   const close = useCallback(() => setOpen(false), []);
 
-  const position = useCallback(() => {
-    const rect = buttonRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    if (placement === "side") {
-      const bottom = Math.max(8, window.innerHeight - rect.bottom);
-      setStyle(isDocumentRTL()
-        ? { position: "fixed", right: window.innerWidth - rect.left + 8, bottom }
-        : { position: "fixed", left: rect.right + 8, bottom });
-    } else {
-      const top = rect.bottom + 4;
-      setStyle(isDocumentRTL()
-        ? { position: "fixed", left: Math.max(8, rect.left), top }
-        : { position: "fixed", right: Math.max(8, window.innerWidth - rect.right), top });
-    }
-  }, [placement]);
-
-  useLayoutEffect(() => {
-    if (open) position();
-  }, [open, position]);
+  const { style, update: position } = useAnchoredPosition(open, buttonRef, placement === "side" ? "beside" : "below-end");
 
   // The panel is portalled to the end of <body>, so Tab from the bell would
   // never reach it: focus moves in on open, to its first control (or the
@@ -258,25 +268,15 @@ export function NotificationBell({ placement, className }: { placement: "side" |
 
   useEffect(() => {
     if (!open) return;
-    const onPointerDown = (e: MouseEvent) => {
-      if (buttonRef.current?.contains(e.target as Node) || panelRef.current?.contains(e.target as Node)) return;
-      setOpen(false);
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setOpen(false);
-        buttonRef.current?.focus();
-      }
-    };
-    document.addEventListener("mousedown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
     window.addEventListener("resize", position);
-    return () => {
-      document.removeEventListener("mousedown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("resize", position);
-    };
+    return () => window.removeEventListener("resize", position);
   }, [open, position]);
+  // A press on or beside the menu of an entry is the menu's.
+  useOutsidePress(open, [buttonRef, panelRef], () => { if (!isContextMenuOpen()) setOpen(false); });
+  useEscapeKey(open, () => {
+    setOpen(false);
+    buttonRef.current?.focus();
+  });
 
   const label = unread > 0 ? `${t("title")} (${t("unread_count", { count: unread })})` : t("title");
 
@@ -296,12 +296,14 @@ export function NotificationBell({ placement, className }: { placement: "side" |
         aria-haspopup="dialog"
         aria-expanded={open}
         data-notification-bell=""
+        data-rail-button={placement === "side" ? "" : undefined}
       >
         <Bell className={placement === "side" ? "w-[18px] h-[18px]" : "w-5 h-5"} />
         {unread > 0 && (
           <span
+            data-rail-badge=""
             className={cn(
-              "absolute flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full bg-red-600 text-white text-[0.625rem] font-bold",
+              "absolute flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full bg-red-600 text-white text-3xs font-bold",
               placement === "side" ? "-top-0.5 -end-0.5" : "top-1.5 end-1.5",
             )}
             aria-hidden="true"

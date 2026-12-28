@@ -1,10 +1,11 @@
 'use client';
 
-import { useState, useRef, useEffect } from 'react';
-import { Loader2, CheckCircle, AlertCircle } from '@/components/icons';
+import { useState, useRef } from 'react';
+import { Loader2, CheckCircle, AlertCircle, Info } from '@/components/icons';
+import { useOutsidePress } from '@/hooks/use-dismiss';
 import { useTranslations } from 'next-intl';
 import { isValidUnsubscribeUrl, parseUnsubscribeMailto } from '@/lib/validation';
-import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { InlineQuestion } from '@/components/ui/ask-in-place';
 import { useIsDesktop } from '@/hooks/use-media-query';
 import { openExternalLink } from '@/lib/plugin-hook-result';
 
@@ -14,19 +15,20 @@ interface UnsubscribeBannerProps {
     mailto?: string;
     preferred?: 'http' | 'mailto';
   };
-  senderEmail: string;
   // Sends the unsubscribe message through the app's own account. This is a
   // webmail client - handing a mailto: URL to the OS mail handler goes
   // nowhere for most users.
   onSendMailtoUnsubscribe: (fields: { to: string[]; subject?: string; body?: string }) => Promise<void>;
   onDismiss: () => void;
+  /** The phone header: a quiet line of its own instead of an inline link. */
+  phone?: boolean;
 }
 
 export function UnsubscribeBanner({
   listUnsubscribe,
-  senderEmail: _senderEmail,
   onSendMailtoUnsubscribe,
-  onDismiss
+  onDismiss,
+  phone,
 }: UnsubscribeBannerProps) {
   const t = useTranslations();
   const [showConfirm, setShowConfirm] = useState(false);
@@ -34,6 +36,7 @@ export function UnsubscribeBanner({
   const [success, setSuccess] = useState(false);
   const [error, setError] = useState(false);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const linkRef = useRef<HTMLButtonElement>(null);
   const isDesktop = useIsDesktop();
 
   const unsubMethod = listUnsubscribe.preferred;
@@ -51,22 +54,7 @@ export function UnsubscribeBanner({
     </div>
   ) : null;
 
-  useEffect(() => {
-    if (!showConfirm) return;
-    const handleClickOutside = (e: MouseEvent) => {
-      if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
-        setShowConfirm(false);
-      }
-    };
-    // Use setTimeout to avoid the opening click triggering immediate close
-    const timer = setTimeout(() => {
-      document.addEventListener('mousedown', handleClickOutside);
-    }, 0);
-    return () => {
-      clearTimeout(timer);
-      document.removeEventListener('mousedown', handleClickOutside);
-    };
-  }, [showConfirm]);
+  useOutsidePress(showConfirm && isDesktop, [popoverRef, linkRef], () => setShowConfirm(false), { defer: true });
 
   if (!unsubUrl || !unsubMethod || (unsubMethod === 'mailto' && !mailtoFields)) {
     return null;
@@ -100,13 +88,7 @@ export function UnsubscribeBanner({
         // once the server accepted it. The previous hidden-link click handed
         // the mailto: to the OS mail handler and claimed success even though
         // nothing was ever sent.
-        if (!mailtoFields) {
-          setError(true);
-          setProcessing(false);
-          setShowConfirm(false);
-          return;
-        }
-        await onSendMailtoUnsubscribe(mailtoFields);
+        await onSendMailtoUnsubscribe(mailtoFields!);
 
         setSuccess(true);
         setProcessing(false);
@@ -149,65 +131,81 @@ export function UnsubscribeBanner({
     );
   }
 
-  return (
-    <>
-      <span className="relative inline-flex items-center">
-        <span className="text-muted-foreground/40 mx-1">·</span>
-        <button
-          onClick={() => setShowConfirm(true)}
-          className="text-xs text-blue-600 dark:text-blue-400 hover:underline bg-transparent p-0 min-h-0 leading-normal"
-        >
-          {t('email_viewer.unsubscribe_banner.button')}
-        </button>
-        {/* Desktop popover */}
-        {showConfirm && isDesktop && (
-          <div
-            ref={popoverRef}
-            className="absolute top-full start-0 mt-1 z-50 bg-background border border-border rounded-lg shadow-lg p-3 min-w-[220px]"
-          >
-            <p className="text-sm text-foreground mb-2">
-              {t('email_viewer.unsubscribe_banner.confirm_title')}
-            </p>
-            {mailtoDetails && <div className="mb-2 max-w-[320px]">{mailtoDetails}</div>}
-            <div className="flex items-center gap-2">
-              <button
-                onClick={handleUnsubscribe}
-                disabled={processing}
-                className="inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-md bg-destructive text-destructive-foreground hover:bg-destructive/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                {processing && <Loader2 className="w-3 h-3 animate-spin" />}
-                {t('email_viewer.unsubscribe_banner.confirm_button')}
-              </button>
-              <button
-                onClick={() => setShowConfirm(false)}
-                className="text-xs px-3 py-1.5 rounded-md text-muted-foreground hover:bg-muted transition-colors"
-              >
-                {t('email_viewer.unsubscribe_banner.cancel')}
-              </button>
-            </div>
-          </div>
+  // Phone and tablet: the line itself asks.
+  if (showConfirm && !isDesktop && !processing) {
+    return (
+      <InlineQuestion
+        title={t('email_viewer.unsubscribe_banner.confirm_title')}
+        message={(
+          <>
+            {t(unsubMethod === 'http'
+              ? 'email_viewer.unsubscribe_banner.confirm_message_http'
+              : 'email_viewer.unsubscribe_banner.confirm_message_mailto'
+            )}
+            {mailtoDetails}
+          </>
         )}
-      </span>
-      {/* Mobile/tablet: proper confirm dialog */}
-      {!isDesktop && (
-        <ConfirmDialog
-          isOpen={showConfirm}
-          onClose={() => setShowConfirm(false)}
-          onConfirm={() => {
+        confirmText={t('email_viewer.unsubscribe_banner.confirm_button')}
+        cancelText={t('email_viewer.unsubscribe_banner.cancel')}
+        variant="destructive"
+        onAnswer={(yes) => {
+          if (yes) void handleUnsubscribe();
+          else {
             setShowConfirm(false);
-            handleUnsubscribe();
-          }}
-          title={t('email_viewer.unsubscribe_banner.confirm_title')}
-          message={t(unsubMethod === 'http'
-            ? 'email_viewer.unsubscribe_banner.confirm_message_http'
-            : 'email_viewer.unsubscribe_banner.confirm_message_mailto'
-          )}
-          details={mailtoDetails}
-          confirmText={t('email_viewer.unsubscribe_banner.confirm_button')}
-          cancelText={t('email_viewer.unsubscribe_banner.cancel')}
-          variant="destructive"
-        />
+            requestAnimationFrame(() => linkRef.current?.focus());
+          }
+        }}
+        className="basis-full"
+      />
+    );
+  }
+
+  return (
+    <span className="relative inline-flex items-center gap-1">
+      {phone ? (
+        <Info className="w-3.5 h-3.5 flex-shrink-0" />
+      ) : (
+        <span className="text-muted-foreground/40 mx-1">·</span>
       )}
-    </>
+      <button
+        ref={linkRef}
+        onClick={() => setShowConfirm(!(showConfirm && isDesktop))}
+        aria-haspopup="dialog"
+        aria-expanded={showConfirm}
+        className={phone
+          ? "text-xs text-muted-foreground hover:text-foreground hover:underline bg-transparent p-0 min-h-0 leading-normal"
+          : "text-xs text-blue-600 dark:text-blue-400 hover:underline bg-transparent p-0 min-h-0 leading-normal"}
+      >
+        {t('email_viewer.unsubscribe_banner.button')}
+      </button>
+      {/* Desktop popover */}
+      {showConfirm && isDesktop && (
+        <div
+          ref={popoverRef}
+          className="absolute top-full start-0 mt-1 z-50 bg-background border border-border rounded-lg shadow-lg p-3 min-w-[220px]"
+        >
+          <p className="text-sm text-foreground mb-2">
+            {t('email_viewer.unsubscribe_banner.confirm_title')}
+          </p>
+          {mailtoDetails && <div className="mb-2 max-w-[320px]">{mailtoDetails}</div>}
+          <div className="flex items-center gap-2">
+            <button
+              onClick={handleUnsubscribe}
+              disabled={processing}
+              className="inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-md bg-destructive text-destructive-foreground hover:bg-destructive/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {processing && <Loader2 className="w-3 h-3 animate-spin" />}
+              {t('email_viewer.unsubscribe_banner.confirm_button')}
+            </button>
+            <button
+              onClick={() => setShowConfirm(false)}
+              className="text-xs px-3 py-1.5 rounded-md text-muted-foreground hover:bg-muted transition-colors"
+            >
+              {t('email_viewer.unsubscribe_banner.cancel')}
+            </button>
+          </div>
+        </div>
+      )}
+    </span>
   );
 }

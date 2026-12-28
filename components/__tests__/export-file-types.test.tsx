@@ -27,7 +27,6 @@ vi.mock('@/components/templates/template-manager-modal', () => ({ TemplateManage
 
 import { exportContact } from '@/components/contacts/contact-export';
 import { downloadEventICS } from '@/lib/calendar-ics-export';
-import { AboutDataSettings } from '@/components/settings/about-data-settings';
 import { TemplateSettings } from '@/components/settings/template-settings';
 import { PolicyFileSection } from '@/components/admin/org/policy-file-section';
 
@@ -58,12 +57,6 @@ describe('the app saves its exports with their own type', () => {
   it('an event as text/calendar', () => {
     downloadEventICS({ id: 'e1', uid: 'u1', title: 'Meeting', start: '2026-12-10T10:00:00', duration: 'PT1H' } as unknown as CalendarEvent);
     expect(saved[0].type).toBe('text/calendar;charset=utf-8');
-  });
-
-  it('the settings backup as JSON', () => {
-    render(<AboutDataSettings />);
-    fireEvent.click(screen.getByRole('button', { name: 'export_settings.button' }));
-    expect(saved[0].type).toBe('application/json');
   });
 
   it('the templates as JSON', () => {

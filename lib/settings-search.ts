@@ -471,11 +471,9 @@ export const tabSearchEntries: Record<Tab, SettingsSearchEntry[]> = {
   ],
   backup: [
     { label: 'settings.advanced.sections.backup' },
-    { label: 'settings.advanced.export_settings.label' },
     { label: 'settings.advanced.import_settings.label' },
     { label: 'mail_import.section_title' },
     { label: 'mail_import.settings_label', synonyms: syn3('mail_import') },
-    { label: 'mail_export.settings_label' },
   ],
   // The whole page is advanced: it is listed only with the switch on, and a
   // result shows its row alone.

@@ -3,7 +3,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { useTranslations } from 'next-intl';
 import { useSettingsStore } from '@/stores/settings-store';
-import { downloadBlob } from '@/lib/download-blob';
 import { useConfig } from '@/hooks/use-config';
 import { SettingsSection, SettingItem, ToggleSwitch } from './settings-section';
 import { Button } from '@/components/ui/button';
@@ -150,7 +149,7 @@ export function AboutSettings() {
 export function AboutDataSettings() {
   const t = useTranslations('settings.advanced');
   const tSettings = useTranslations('settings');
-  const { settingsSyncDisabled, updateSetting, exportSettings, importSettings } =
+  const { settingsSyncDisabled, updateSetting, importSettings } =
     useSettingsStore();
   const { settingsSyncEnabled } = useConfig();
   const tWords = useTranslations('ux_p3_words');
@@ -160,11 +159,6 @@ export function AboutDataSettings() {
   useEffect(() => setInApp(isDesktopApp()), []);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { isFeatureEnabled, isSettingLocked, isSettingHidden } = usePolicyStore();
-  const handleExport = () => {
-    const settingsJson = exportSettings();
-    downloadBlob(new Blob([settingsJson], { type: 'application/json' }), `webmail-settings-${new Date().toISOString().split('T')[0]}.json`);
-  };
-
   const handleImport = () => {
     fileInputRef.current?.click();
   };
@@ -195,14 +189,6 @@ export function AboutDataSettings() {
           <SettingItem label={t('settings_sync.label')} description={inApp ? tWords('sync_app') : t('settings_sync.description')} term="sync" locked={isSettingLocked('settingsSyncDisabled')}>
             <ToggleSwitch checked={!settingsSyncDisabled} onChange={(checked) => updateSetting('settingsSyncDisabled', !checked)} />
           </SettingItem>
-        )}
-
-        {isFeatureEnabled('settingsExportEnabled') && (
-        <SettingItem label={t('export_settings.label')} description={t('export_settings.description')}>
-          <Button variant="outline" size="sm" onClick={handleExport}>
-            {t('export_settings.button')}
-          </Button>
-        </SettingItem>
         )}
 
         {isFeatureEnabled('settingsExportEnabled') && (

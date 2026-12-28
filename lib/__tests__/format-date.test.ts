@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { formatDate, formatDateTime, formatRelativeAgo } from '../date-format';
 import { AUTO_TIME_ZONE } from '../timezone';
+import { useLocaleStore } from '@/stores/locale-store';
 import { useSettingsStore } from '@/stores/settings-store';
 
 // The reader formats its dates on every draw. toLocaleString builds an
@@ -174,5 +175,41 @@ describe('formatDate formatters', () => {
     useSettingsStore.setState({ timeFormat: '12h' });
     formatDate(date);
     expect(parts.mock.calls.length).toBeGreaterThan(worked);
+  });
+});
+
+describe('formatDate in the message list', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 11, 28, 20, 0));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    useLocaleStore.setState(useLocaleStore.getInitialState(), true);
+    useSettingsStore.setState(useSettingsStore.getInitialState(), true);
+  });
+
+  const row = (date: Date, locale = 'fr') => {
+    useLocaleStore.setState({ locale });
+    useSettingsStore.setState({ timeFormat: '24h' });
+    return formatDate(date, { dateLocale: 'auto', listStyle: 'list' });
+  };
+
+  it("gives today's mail its day and time, other mail its day", () => {
+    expect(row(new Date(2026, 11, 28, 9, 42))).toBe('28 déc 09:42');
+    expect(row(new Date(2026, 11, 27, 9, 42))).toBe('27 déc');
+  });
+
+  it('adds the year when it is not this one', () => {
+    expect(row(new Date(2025, 1, 3, 9, 42))).toBe('3 fév 2025');
+  });
+
+  it('tells June from July', () => {
+    expect(row(new Date(2026, 5, 4))).toBe('4 juin');
+    expect(row(new Date(2026, 6, 4))).toBe('4 juil');
+  });
+
+  it("follows the interface language elsewhere", () => {
+    expect(row(new Date(2026, 11, 27, 9, 42), 'en')).toBe('Dec 27');
   });
 });

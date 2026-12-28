@@ -97,7 +97,7 @@
   --color-selection-foreground: var(--brand-accent-foreground, #8A3410);
 
   /* Unread indicator */
-  --color-unread: var(--brand-primary, #3b82f6);
+  --color-unread: var(--brand-primary, #C4511A);
 
   --color-pane-hover: color-mix(in srgb, var(--color-foreground) 8%, transparent);
 
@@ -181,7 +181,7 @@
   --color-selection-foreground: #93c5fd;
 
   /* Unread indicator */
-  --color-unread: var(--brand-dark-primary, #60a5fa);
+  --color-unread: var(--brand-dark-primary, #F28A4F);
 
   /* Chart colors */
   --color-chart-1: #60a5fa;
@@ -1287,3 +1287,13 @@ html[dir="rtl"] [data-row-line=""][data-hover-actions-shown] {
 html[data-tab-drag] :is(iframe, [data-sidebar-app-frames], [data-sidebar-app-frames] *, [data-document-frame]) {
   pointer-events: none;
 }
+
+/* The tabs of a settings page (SectionNav) stay at its top. What follows them
+   reads their height, to stick below them. A jump clears them by the panes'
+   own scroll padding (app/accessibility.css). */
+[data-section-nav] {
+  --section-nav-bar: 2.75rem;
+  scrollbar-width: none;
+}
+[data-section-nav]::-webkit-scrollbar { display: none; }
+[data-section-nav]:not([hidden]) ~ * { --section-nav-height: 2.75rem; }

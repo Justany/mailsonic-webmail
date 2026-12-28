@@ -364,10 +364,8 @@
 @custom-variant boot-settings-desktop (&:where([data-boot-settings-tabs~="desktop"] *));
 @custom-variant boot-settings-troubleshooting (&:where([data-boot-settings-tabs~="troubleshooting"] *, [data-boot-settings-tab="troubleshooting"] *));
 
-/* Settings pages with one section have no section jump row (SectionNav). */
+/* Settings pages with one section have no section tabs (SectionNav). */
 @custom-variant boot-settings-one-section (&:where([data-boot-settings-tab="security"] *, [data-boot-settings-tab="filters"] *, [data-boot-settings-tab="vacation"] *, [data-boot-settings-tab="recovery"] *, [data-boot-settings-tab="addons"] *));
-/* Accessibility has eleven sections: its jump row wraps to a second line. */
-@custom-variant boot-settings-two-rows (&:where([data-boot-settings-tab="accessibility"] *));
 
 /* contacts, files, apps */
 

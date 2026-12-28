@@ -1,7 +1,7 @@
 "use client";
 
 import type React from "react";
-import { Archive, CheckSquare, MailOpen, MoreVertical, ShieldAlert, Square, Star, Trash2 } from "@/components/icons";
+import { Archive, CheckSquare, Circle, MailOpen, MoreVertical, Pin, ShieldAlert, Square, Star, Trash2 } from "@/components/icons";
 import type { AppIcon } from "@/components/icons";
 import { cn } from "@/lib/cn";
 import { generateAvatarColor } from "@/lib/account-utils";
@@ -53,6 +53,61 @@ export function pickRowsOnClick(e: React.MouseEvent, pick: { toggle: () => void;
 export function pickFromOpen(get: StoreGet): void {
   const { selectedEmailKeys, selectedEmail, toggleEmailSelection } = get();
   if (selectedEmail && selectedEmailKeys.size === 0 && useSettingsStore.getState().desktopClicks) toggleEmailSelection(selectedEmail);
+}
+
+/**
+ * The column that leads a row without an avatar: a dot while the message is
+ * unread, a pin on a pinned one, and the checkbox in their place on hover,
+ * with keyboard focus and while selecting. The slot is always there, so the
+ * text never shifts.
+ */
+export function RowLeadMark({ unread, unreadLabel, pinned, pinnedLabel, checked, selecting, label, onClick }: {
+  unread: boolean;
+  unreadLabel: string;
+  pinned: boolean;
+  pinnedLabel: string;
+  checked: boolean;
+  selecting: boolean;
+  label: string;
+  onClick: (e: React.MouseEvent) => void;
+}) {
+  const showCheckbox = selecting || checked;
+  const pin = <Pin role="img" aria-label={pinnedLabel} className="h-3.5 w-3.5 text-primary" />;
+  return (
+    <span data-row-lead="" className="group/lead relative -me-1 flex w-4 flex-shrink-0 flex-col items-center self-start">
+      <span
+        className={cn(
+          "flex h-5 items-center transition-opacity duration-100",
+          showCheckbox ? "opacity-0" : "group-hover:opacity-0 group-focus-within/lead:opacity-0",
+        )}
+      >
+        {unread ? (
+          <>
+            <Circle aria-hidden className="h-2 w-2 fill-unread text-unread" />
+            <span className="sr-only">{unreadLabel}</span>
+          </>
+        ) : pinned ? pin : null}
+      </span>
+      {unread && pinned && <span className="flex h-5 items-center">{pin}</span>}
+      <button
+        type="button"
+        role="checkbox"
+        aria-checked={checked}
+        aria-label={label}
+        tabIndex={showCheckbox ? undefined : -1}
+        onClick={onClick}
+        onDoubleClick={(e) => e.stopPropagation()}
+        className={cn(
+          // Larger than the icon it shows, for the pointer.
+          "absolute -inset-x-2 -top-1.5 flex h-8 items-center justify-center rounded transition-opacity duration-100",
+          checked ? "text-primary" : "text-muted-foreground hover:text-foreground",
+          !showCheckbox && "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100",
+        )}
+      >
+        {checked ? <CheckSquare className="h-4 w-4" /> : <Square className="h-4 w-4" />}
+      </button>
+    </span>
+  );
 }
 
 /** The checkbox of the densities without an avatar, while rows are being picked. */
@@ -184,17 +239,19 @@ export function SwipeReveal({ meta, side, willCommit }: {
   );
 }
 
+// The open mail: a light wash of the brand colour, opaque so a swipe panel never shows through.
+export const OPEN_ROW_TINT = "bg-[color-mix(in_srgb,var(--color-primary)_14%,var(--color-background))]";
+
 /**
  * A row's background and outline: the tint (account or tag), the open row,
- * a ticked row, the unread tint (never on the open row) and a long press.
+ * a ticked row and a long press. Unread is the dot and bold text, no tint.
  */
-export function rowSurfaceClasses({ tint, selected, checked, unread, mvRow, mvMobileRow, expanded = false, pressed }: {
+export function rowSurfaceClasses({ tint, selected, checked, unread, mvRow, expanded = false, pressed }: {
   tint: string | null;
   selected: boolean;
   checked: boolean;
   unread: boolean;
   mvRow: boolean;
-  mvMobileRow: boolean;
   /** An unfolded conversation's own row. */
   expanded?: boolean;
   pressed: boolean;
@@ -202,19 +259,18 @@ export function rowSurfaceClasses({ tint, selected, checked, unread, mvRow, mvMo
   return [
     tint ? tint : (
       selected
-        ? "bg-accent"
+        ? (mvRow ? "bg-accent" : OPEN_ROW_TINT)
         : mvRow && !unread
           ? "bg-muted/60"
           : "bg-background"
     ),
-    selected && !tint && "shadow-sm",
-    !tint && !selected && !checked && "hover:bg-muted hover:shadow-sm",
-    !tint && (selected || checked) && "hover:bg-accent hover:shadow-sm",
+    selected && !tint && mvRow && "shadow-sm",
+    !tint && !selected && !checked && cn("hover:bg-muted", mvRow && "hover:shadow-sm"),
+    !tint && (selected || checked) && (mvRow ? "hover:bg-accent hover:shadow-sm" : checked && !selected && "hover:bg-accent"),
     tint && "hover:brightness-95 dark:hover:brightness-110",
-    unread && !tint && !selected && !mvRow && !mvMobileRow && "bg-accent/30",
     expanded && "border-b border-border/50",
     checked && "ring-2 ring-primary/20",
-    checked && !tint && "bg-accent/40",
+    checked && !tint && (mvRow || !selected) && "bg-accent/40",
     pressed && "scale-[0.98] ring-2 ring-primary/30",
     pressed && !tint && "bg-muted",
   ];

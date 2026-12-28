@@ -693,6 +693,12 @@
     "keyboard_shortcuts": "Kiirklahvid",
     "email_source": "Kirja lähtekood",
     "draft_banner": "See kiri on mustand",
+    "sent_receipt": {
+      "read_on": "Loetud {date}",
+      "read_by_on": "{name} luges {date}",
+      "none": "Kinnitust pole saadud",
+      "none_others": "Teistelt saajatelt kinnitust pole"
+    },
     "own_response": {
       "replied_on": "Vastasid sellele kirjale {date}.",
       "replied": "Vastasid sellele kirjale.",
@@ -2500,6 +2506,7 @@
         "tag": "Silt",
         "spam": "Märgi rämpspostiks",
         "not_spam": "Pole rämpspost",
+        "pin": "Kinnita",
         "order_label": "Järjekord",
         "order_description": "Lohista nuppu või liiguta seda nooltega.",
         "order_plugin_limit": "Kiri näitab pistikprogrammide esimest {count} nuppu, ülejäänud on selle menüüs.",

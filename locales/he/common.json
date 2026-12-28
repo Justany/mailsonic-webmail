@@ -620,6 +620,12 @@
     "keyboard_shortcuts": "קיצורי מקשים",
     "email_source": "מקור דוא\"ל",
     "draft_banner": "הודעה זו היא טיוטה",
+    "sent_receipt": {
+      "read_on": "נקרא בתאריך {date}",
+      "read_by_on": "נקרא על ידי {name} בתאריך {date}",
+      "none": "לא התקבל אישור",
+      "none_others": "אין אישור מהנמענים האחרים"
+    },
     "own_response": {
       "replied_on": "השבת להודעה זו ב-{date}.",
       "replied": "השבת להודעה זו.",
@@ -2409,6 +2415,7 @@
         "corner_top-right": "למעלה מימין",
         "corner_bottom-left": "שמאל למטה",
         "corner_bottom-right": "ימין למטה",
+        "pin": "הצמד",
         "not_spam": "לא דואר זבל"
       },
       "default_mail_program": {

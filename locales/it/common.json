@@ -693,6 +693,12 @@
     "keyboard_shortcuts": "Scorciatoie da tastiera",
     "email_source": "Sorgente del messaggio",
     "draft_banner": "Questo messaggio è una bozza",
+    "sent_receipt": {
+      "read_on": "Letto il {date}",
+      "read_by_on": "Letto da {name} il {date}",
+      "none": "Nessuna conferma ricevuta",
+      "none_others": "Nessuna conferma dagli altri destinatari"
+    },
     "own_response": {
       "replied_on": "Hai risposto a questo messaggio il {date}.",
       "replied": "Hai risposto a questo messaggio.",
@@ -2502,6 +2508,7 @@
         "tag": "Etichetta",
         "spam": "Segna come spam",
         "not_spam": "Non spam",
+        "pin": "Fissa",
         "order_label": "Ordine",
         "order_description": "Trascina un pulsante o usa le sue frecce per spostarlo.",
         "order_plugin_limit": "Un messaggio mostra i primi {count} pulsanti dei plugin; gli altri sono nel suo menu.",

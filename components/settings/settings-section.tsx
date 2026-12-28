@@ -207,21 +207,57 @@ export function scrollToSettingsSection(id: string, root: ParentNode = document)
   return true;
 }
 
+function scrollerOf(el: HTMLElement): HTMLElement {
+  for (let node = el.parentElement; node; node = node.parentElement) {
+    if (/auto|scroll/.test(getComputedStyle(node).overflowY)) return node;
+  }
+  return document.documentElement;
+}
+
+/** The section being read: the last one whose top has passed under the bar, or the page's last once it is scrolled to its end. */
+function sectionInView(nav: HTMLElement, sections: HTMLElement[]): string | undefined {
+  const scroller = scrollerOf(nav);
+  const scrollable = scroller.scrollHeight - scroller.clientHeight;
+  if (scrollable > 1 && scroller.scrollTop >= scrollable - 1) return sections.at(-1)?.dataset.settingsSection;
+  // A jumped-to section stops 1rem below the bar (its scroll margin).
+  const line = nav.getBoundingClientRect().bottom + 32;
+  const passed = sections.filter((el) => scroller.scrollTop > 0 && el.getBoundingClientRect().top <= line);
+  return (passed.at(-1) ?? sections[0])?.dataset.settingsSection;
+}
+
 /**
- * The jump row at the top of a page, in Settings and the admin console: the
+ * The tabs at the top of a page, in Settings and the admin console: the
  * names of its sections, read from the rendered ones so a page needs nothing
- * beyond giving its SettingsSections an id. Plain words in the page's own
- * column. Hidden while the page has fewer than two.
+ * beyond giving its SettingsSections an id. The bar stays in view and
+ * underlines the section being read; where the names do not fit, it scrolls
+ * sideways. Hidden while the page has fewer than two.
  */
 export function SectionNav() {
   const ref = useRef<HTMLDivElement>(null);
   const [sections, setSections] = useState<{ id: string; title: string }[]>([]);
+  const [active, setActive] = useState<string>();
+  // The tab just clicked keeps the line until the reader scrolls: a short
+  // section near the end of the page cannot reach the top.
+  const picked = useRef<string | undefined>(undefined);
 
   useEffect(() => {
-    const host = ref.current?.parentElement;
-    if (!host) return;
+    const nav = ref.current;
+    const host = nav?.parentElement;
+    if (!nav || !host) return;
+    const findSections = () => Array.from(host.querySelectorAll<HTMLElement>('[data-settings-section]')).filter((el) => el.dataset.settingsSection);
+    const follow = () => {
+      const found = findSections();
+      if (!found.some((el) => el.dataset.settingsSection === picked.current)) picked.current = undefined;
+      setActive(picked.current ?? sectionInView(nav, found));
+    };
+    let frame = 0;
+    const onScroll = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(follow);
+    };
+    const release = () => { picked.current = undefined; };
     const collect = () => {
-      const list = Array.from(host.querySelectorAll<HTMLElement>('[data-settings-section]'))
+      const list = findSections()
         // The section's own title, not the heading's text, which also holds
         // the Advanced badge ("Loading & searchAdvanced").
         .map((el) => ({ id: el.dataset.settingsSection ?? '', title: (el.dataset.searchLabel ?? el.querySelector('h3')?.textContent ?? '').trim() }))
@@ -229,21 +265,56 @@ export function SectionNav() {
       setSections((prev) => (
         prev.length === list.length && prev.every((p, i) => p.id === list[i].id && p.title === list[i].title) ? prev : list
       ));
+      follow();
     };
     collect();
     const observer = new MutationObserver(collect);
     observer.observe(host, { childList: true, subtree: true, characterData: true });
-    return () => observer.disconnect();
+    // Scroll events do not bubble; the page's scroller is some way up.
+    document.addEventListener('scroll', onScroll, { capture: true, passive: true });
+    const gestures = ['wheel', 'touchmove', 'keydown', 'pointerdown'] as const;
+    for (const type of gestures) document.addEventListener(type, release, { capture: true, passive: true });
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+      document.removeEventListener('scroll', onScroll, { capture: true });
+      for (const type of gestures) document.removeEventListener(type, release, { capture: true });
+    };
   }, []);
 
+  // Sideways only: scrollIntoView could move the page as well.
+  useEffect(() => {
+    const nav = ref.current;
+    const tab = nav?.querySelector<HTMLElement>('[aria-current]');
+    if (!nav || !tab || nav.scrollWidth <= nav.clientWidth) return;
+    const by = tab.getBoundingClientRect().left - nav.getBoundingClientRect().left - (nav.clientWidth - tab.offsetWidth) / 2;
+    nav.scrollTo?.({ left: nav.scrollLeft + by, behavior: scrollBehavior() });
+  }, [active, sections]);
+
   return (
-    <div ref={ref} hidden={sections.length < 2} data-testid="settings-section-nav" data-section-nav="" className="flex flex-wrap gap-x-5 gap-y-1 mb-6">
+    <div
+      ref={ref}
+      hidden={sections.length < 2}
+      data-testid="settings-section-nav"
+      data-section-nav=""
+      className="sticky top-0 z-20 mb-6 flex h-[var(--section-nav-bar)] gap-x-6 overflow-x-auto overflow-y-hidden border-b border-border bg-background"
+    >
       {sections.map((section) => (
         <button
           key={section.id}
           type="button"
-          onClick={() => { if (ref.current?.parentElement) scrollToSettingsSection(section.id, ref.current.parentElement); }}
-          className={cn('rounded-sm py-1 text-sm text-muted-foreground transition-colors hover:text-foreground', TOUCH_HIT_AREA)}
+          aria-current={section.id === active ? 'location' : undefined}
+          onClick={() => {
+            if (!ref.current?.parentElement) return;
+            picked.current = section.id;
+            setActive(section.id);
+            scrollToSettingsSection(section.id, ref.current.parentElement);
+          }}
+          className={cn(
+            'h-full shrink-0 whitespace-nowrap border-y-2 border-transparent text-sm transition-colors focus-visible:outline-offset-[-2px]',
+            section.id === active ? 'border-b-primary text-foreground' : 'text-muted-foreground hover:border-b-border hover:text-foreground',
+            TOUCH_HIT_AREA,
+          )}
         >
           {section.title}
         </button>

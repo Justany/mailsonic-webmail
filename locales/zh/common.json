@@ -693,6 +693,12 @@
     "keyboard_shortcuts": "键盘快捷键",
     "email_source": "邮件源码",
     "draft_banner": "这是一封草稿邮件",
+    "sent_receipt": {
+      "read_on": "已于 {date} 阅读",
+      "read_by_on": "{name} 已于 {date} 阅读",
+      "none": "未收到确认",
+      "none_others": "其他收件人尚无确认"
+    },
     "own_response": {
       "replied_on": "您已于 {date} 回复此邮件。",
       "replied": "您已回复此邮件。",
@@ -2499,6 +2505,7 @@
         "tag": "标签",
         "spam": "标记为垃圾邮件",
         "not_spam": "非垃圾邮件",
+        "pin": "固定",
         "order_label": "顺序",
         "order_description": "拖动按钮或使用箭头移动它。",
         "order_plugin_limit": "邮件只显示插件的前 {count} 个按钮，其余按钮在其菜单中。",

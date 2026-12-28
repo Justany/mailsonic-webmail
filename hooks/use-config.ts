@@ -284,7 +284,7 @@ export function useConfig(): AppConfig {
     stalwartFeaturesEnabled: configCache?.stalwartFeaturesEnabled ?? true,
     stalwartJmapPassthroughEnabled: configCache?.stalwartJmapPassthroughEnabled ?? true,
     devMode: configCache?.devMode || false,
-    faviconUrl: configCache?.faviconUrl || '/branding/Bulwark_Favicon.svg',
+    faviconUrl: configCache?.faviconUrl || '/branding/MailSonic_Favicon.svg',
     appLogoLightUrl: configCache?.appLogoLightUrl || '',
     appLogoDarkUrl: configCache?.appLogoDarkUrl || '',
     loginLogoLightUrl: configCache?.loginLogoLightUrl || '/branding/Bulwark_Logo_Color.svg',

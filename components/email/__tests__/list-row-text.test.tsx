@@ -104,8 +104,8 @@ describe('the time', () => {
       const receivedAt = '2024-01-15T10:00:00Z';
       renderRow([makeEmail({ sentAt, receivedAt })]);
 
-      expect(screen.getByText(formatDate(receivedAt))).toBeInTheDocument();
-      expect(screen.queryByText(formatDate(sentAt))).not.toBeInTheDocument();
+      expect(screen.getByText(formatDate(receivedAt, { listStyle: 'list' }))).toBeInTheDocument();
+      expect(screen.queryByText(formatDate(sentAt, { listStyle: 'list' }))).not.toBeInTheDocument();
     });
 
     it('shows when the newest message of a conversation arrived', () => {
@@ -114,8 +114,8 @@ describe('the time', () => {
         makeEmail({ id: 'b', sentAt: '2024-01-13T08:00:00Z', receivedAt: '2024-01-15T10:00:00Z' }),
       ]);
 
-      expect(screen.getByText(formatDate('2024-01-15T10:00:00Z'))).toBeInTheDocument();
-      expect(screen.queryByText(formatDate('2024-01-13T08:00:00Z'))).not.toBeInTheDocument();
+      expect(screen.getByText(formatDate('2024-01-15T10:00:00Z', { listStyle: 'list' }))).toBeInTheDocument();
+      expect(screen.queryByText(formatDate('2024-01-13T08:00:00Z', { listStyle: 'list' }))).not.toBeInTheDocument();
     });
 
     it('keeps the Date header for imported mail that arrived long after it was sent (#891)', () => {
@@ -123,7 +123,7 @@ describe('the time', () => {
       const receivedAt = '2024-01-15T10:00:00Z';
       renderRow([makeEmail({ sentAt, receivedAt })]);
 
-      expect(screen.getByText(formatDate(sentAt))).toBeInTheDocument();
+      expect(screen.getByText(formatDate(sentAt, { listStyle: 'list' }))).toBeInTheDocument();
     });
   });
 });

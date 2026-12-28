@@ -3,6 +3,7 @@ import type { IJMAPClient } from "@/lib/jmap/client-interface";
 import { debug } from "@/lib/debug";
 import { setBounded } from '@/lib/bounded-map';
 import { mapFor } from '@/lib/map-for';
+import type { LoadReadReceipts } from '@/lib/received-receipts';
 
 /**
  * Lazy attachment metadata for message-list rows (#1089).
@@ -31,6 +32,8 @@ export interface LoadListAttachments {
   (email: Email, onLoad: Listener): () => void;
   peek?: (email: Email) => Attachment[] | undefined;
   remembered?: (email: Email) => boolean | undefined;
+  /** The same per-row lookup for the read receipts of a sent mail (lib/received-receipts.ts). */
+  receipts?: LoadReadReceipts;
 }
 
 interface Queue {

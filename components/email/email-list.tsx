@@ -1222,6 +1222,7 @@ export const EmailList = memo(function EmailList({
     onContextMenu: openRowContextMenu,
     onOpenConversation,
     onToggleStar,
+    onTogglePinned,
     onMarkAsRead,
     onDelete,
     onArchive,
@@ -1399,6 +1400,7 @@ export const EmailList = memo(function EmailList({
           onContextMenu={rowHandlers.onContextMenu}
           onOpenConversation={rowHandlers.onOpenConversation}
           onToggleStar={rowHandlers.onToggleStar}
+          onTogglePinned={rowHandlers.onTogglePinned}
           onMarkAsRead={rowHandlers.onMarkAsRead}
           onDelete={rowHandlers.onDelete}
           onArchive={rowHandlers.onArchive}

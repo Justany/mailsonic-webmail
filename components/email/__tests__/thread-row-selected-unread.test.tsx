@@ -1,5 +1,6 @@
 import { render } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { OPEN_ROW_TINT } from '../list-row-parts';
 import { ThreadListItem } from '../thread-list-item';
 import { groupEmailsByThread, emailKeyFor } from '@/lib/thread-utils';
 import { useSettingsStore } from '@/stores/settings-store';
@@ -41,16 +42,18 @@ describe('the open row', () => {
   it.each([
     ['one message', 1],
     ['a conversation', 3],
-  ])('of %s keeps the selected background while unread', (_kind, count) => {
+  ])('of %s keeps the open-row tint while unread', (_kind, count) => {
     const node = row(count, true, true);
-    expect(node).toHaveClass('bg-accent');
-    expect(node).not.toHaveClass('bg-accent/30');
+    expect(node).toHaveClass(OPEN_ROW_TINT);
+    expect(node).not.toHaveClass('bg-background');
   });
 
   it.each([
     ['one message', 1],
     ['a conversation', 3],
-  ])('of %s that is not open shows the unread tint', (_kind, count) => {
-    expect(row(count, true, false)).toHaveClass('bg-accent/30');
+  ])('of %s that is not open has a plain background while unread', (_kind, count) => {
+    const node = row(count, true, false);
+    expect(node).toHaveClass('bg-background');
+    expect(node).not.toHaveClass(OPEN_ROW_TINT);
   });
 });

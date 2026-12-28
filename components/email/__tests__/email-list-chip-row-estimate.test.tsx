@@ -74,7 +74,7 @@ const initialSettings = useSettingsStore.getState();
 beforeEach(() => {
   useEmailStore.setState(initialEmailState, true);
   useEmailStore.setState({ selectedMailbox: 'inbox', emails: [MAIL] });
-  useSettingsStore.setState({ density: 'regular', showPreview: true, mailLayout: 'split' });
+  useSettingsStore.setState({ density: 'regular', showPreview: true, mailLayout: 'split', groupListByDate: false });
 });
 
 afterEach(() => {

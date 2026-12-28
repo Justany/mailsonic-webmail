@@ -72,7 +72,8 @@ describe.each([
     useSettingsStore.setState({ density: 'regular-no-avatars' });
     const { container } = renderRow(emails());
     expect(container.querySelector('[data-select-gutter]')).toBeNull();
-    expect(screen.queryByRole('checkbox')).toBeNull();
+    // The checkbox takes the unread dot's place on hover only.
+    expect(screen.getByRole('checkbox')).toHaveClass('opacity-0', 'group-hover:opacity-100');
     expect(screen.getByText(PREVIEW).className.split(/\s+/)).toContain('line-clamp-1');
   });
 

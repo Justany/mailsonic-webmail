@@ -21,6 +21,8 @@ export interface RowFacts {
   answered: boolean;
   forwarded: boolean;
   attachment: boolean;
+  /** Of a sent mail that asked for a read receipt: whether one came back. */
+  receipt?: { read: boolean; label: string } | null;
   priority: MessagePriority;
   date: ReactNode;
   size: number;

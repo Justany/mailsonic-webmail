@@ -693,6 +693,12 @@
     "keyboard_shortcuts": "Billentyűparancsok",
     "email_source": "E-mail forrás",
     "draft_banner": "Ez az üzenet egy piszkozat",
+    "sent_receipt": {
+      "read_on": "Elolvasva: {date}",
+      "read_by_on": "{name} elolvasta: {date}",
+      "none": "Nem érkezett visszaigazolás",
+      "none_others": "A többi címzettől nem érkezett visszaigazolás"
+    },
     "own_response": {
       "replied_on": "Válaszolt erre az üzenetre: {date}.",
       "replied": "Válaszolt erre az üzenetre.",
@@ -2499,6 +2505,7 @@
         "tag": "Címkézés",
         "spam": "Megjelölés spamként",
         "not_spam": "Nem spam",
+        "pin": "Rögzítés",
         "order_label": "Sorrend",
         "order_description": "Húzd át a gombot, vagy mozgasd a nyilaival.",
         "order_plugin_limit": "Egy üzenet a bővítmények első {count} gombját mutatja, a többi a menüjében van.",

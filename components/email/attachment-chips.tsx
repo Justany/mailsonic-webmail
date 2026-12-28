@@ -59,8 +59,10 @@ function shortName(name: string, max = 18): string {
   return `${head}…${ext}`;
 }
 
-// Shared by the chips, the space a loading row holds for them and the
-// verification-code chip, so all of them are the same height.
+/** An attachment under a message row: its icon and name on a plain line, no box. */
+const ATTACHMENT_LINE_CLASS = "inline-flex min-w-0 items-center gap-1.5 py-0.5 text-xs";
+
+// The verification-code chip's box.
 export const CHIP_BOX_CLASS = "inline-flex items-center gap-1.5 rounded-md border border-border px-2 py-0.5 text-xs";
 export const CHIP_ICON_CLASS = "h-3.5 w-3.5 flex-shrink-0";
 
@@ -106,7 +108,7 @@ export function AttachmentChips({ attachments, onOpen, max = 2, leading, variant
             title={shownFileName(a.name ?? "")}
             className={mv
               ? cn(MV_CHIP_BOX_CLASS, "max-w-[14rem] bg-transparent text-foreground hover:bg-muted")
-              : cn(CHIP_BOX_CLASS, "max-w-[12rem] bg-background/60 text-foreground hover:bg-muted hover:text-foreground")}
+              : cn(ATTACHMENT_LINE_CLASS, "text-muted-foreground hover:text-foreground hover:underline")}
           >
             {mv ? (
               <span className={cn(MV_CHIP_BADGE_CLASS, badge)}>
@@ -115,14 +117,14 @@ export function AttachmentChips({ attachments, onOpen, max = 2, leading, variant
             ) : (
               <Icon className={cn(CHIP_ICON_CLASS, iconClass)} />
             )}
-            <span className="truncate">{shortName(shownFileName(a.name ?? ""))}</span>
+            <span className="truncate">{shortName(shownFileName(a.name ?? ""), mv ? undefined : 40)}</span>
           </button>
         );
       })}
       {overflow > 0 && (
         <span className={cn(
-          "border border-border text-muted-foreground tabular-nums",
-          mv ? "inline-flex h-8 items-center rounded-full px-3 text-sm" : "rounded-md px-1.5 py-0.5 text-xs",
+          "text-muted-foreground tabular-nums",
+          mv ? "inline-flex h-8 items-center rounded-full border border-border px-3 text-sm" : "text-xs",
         )}>
           +{overflow}
         </span>
@@ -223,7 +225,7 @@ export function ListAttachmentChips({ email, load, ...chipProps }: ListAttachmen
     }
     return (
       <div aria-hidden className={cn("flex", chipProps.className)}>
-        <span className={cn(chipProps.variant === "mountain-view" ? MV_CHIP_BOX_CLASS : CHIP_BOX_CLASS, "invisible")}>
+        <span className={cn(chipProps.variant === "mountain-view" ? MV_CHIP_BOX_CLASS : ATTACHMENT_LINE_CLASS, "invisible")}>
           <span className={chipProps.variant === "mountain-view" ? MV_CHIP_BADGE_CLASS : CHIP_ICON_CLASS} />
           <span>&nbsp;</span>
         </span>

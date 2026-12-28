@@ -693,6 +693,12 @@
     "keyboard_shortcuts": "Klavye kısayolları",
     "email_source": "E-posta Kaynağı",
     "draft_banner": "Bu ileti bir taslaktır",
+    "sent_receipt": {
+      "read_on": "{date} tarihinde okundu",
+      "read_by_on": "{name} tarafından {date} tarihinde okundu",
+      "none": "Onay alınmadı",
+      "none_others": "Diğer alıcılardan onay alınmadı"
+    },
     "own_response": {
       "replied_on": "Bu iletiyi {date} tarihinde yanıtladınız.",
       "replied": "Bu iletiyi yanıtladınız.",
@@ -2501,6 +2507,7 @@
         "tag": "Etiketle",
         "spam": "Spam Olarak İşaretle",
         "not_spam": "Önemsiz değil",
+        "pin": "Sabitle",
         "order_label": "Sıra",
         "order_description": "Bir düğmeyi sürükleyin veya oklarıyla taşıyın.",
         "order_plugin_limit": "Bir e-posta, eklentilerin ilk {count} düğmesini gösterir; diğerleri menüsündedir.",

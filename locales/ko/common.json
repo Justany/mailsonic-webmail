@@ -693,6 +693,12 @@
     "keyboard_shortcuts": "단축키",
     "email_source": "메일 원본",
     "draft_banner": "작성 중인 임시보관 메일이에요",
+    "sent_receipt": {
+      "read_on": "{date}에 읽음",
+      "read_by_on": "{name} 님이 {date}에 읽음",
+      "none": "수신된 읽음 확인 없음",
+      "none_others": "다른 수신자의 읽음 확인 없음"
+    },
     "own_response": {
       "replied_on": "{date}에 이 메일에 답장했어요.",
       "replied": "이 메일에 답장했어요.",
@@ -2498,6 +2504,7 @@
         "tag": "태그",
         "spam": "스팸으로 표시",
         "not_spam": "스팸 아님",
+        "pin": "고정",
         "order_label": "순서",
         "order_description": "버튼을 끌거나 화살표로 이동해 주세요.",
         "order_plugin_limit": "메일에는 플러그인 버튼이 처음 {count}개만 표시되고, 나머지는 메뉴에 있습니다.",

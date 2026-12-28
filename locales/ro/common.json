@@ -693,6 +693,12 @@
     "keyboard_shortcuts": "Comenzi rapide de la tastatură",
     "email_source": "Sursa e-mailului",
     "draft_banner": "Acest mesaj este o schiță",
+    "sent_receipt": {
+      "read_on": "Citit la {date}",
+      "read_by_on": "Citit de {name} la {date}",
+      "none": "Nicio confirmare primită",
+      "none_others": "Nicio confirmare de la ceilalți destinatari"
+    },
     "own_response": {
       "replied_on": "Ați răspuns la acest mesaj pe {date}.",
       "replied": "Ați răspuns la acest mesaj.",
@@ -2503,6 +2509,7 @@
         "tag": "Etichetă",
         "spam": "Marcați ca spam",
         "not_spam": "Nu este spam",
+        "pin": "Fixează",
         "order_label": "Ordine",
         "order_description": "Trageți un buton sau mutați-l cu săgețile.",
         "order_plugin_limit": "Un mesaj afișează primele {count} butoane ale pluginurilor; celelalte sunt în meniul lui.",

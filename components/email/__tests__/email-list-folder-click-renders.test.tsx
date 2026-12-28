@@ -64,6 +64,8 @@ afterAll(() => { delete element.scrollTo; });
 
 beforeEach(() => {
   vi.useFakeTimers();
+  // Rows only: a date heading would take the first place in the list.
+  useSettingsStore.setState({ groupListByDate: false });
   useEmailStore.setState({
     selectedMailbox: 'inbox', mailboxes: [folder('inbox', 'inbox'), folder('sent', 'sent')],
     isUnifiedView: false, unifiedRole: null, selectedEmailKeys: new Set(),

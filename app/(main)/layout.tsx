@@ -163,7 +163,7 @@ async function liteMetadata(): Promise<Metadata> {
       telephone: false,
     },
     icons: {
-      icon: withBasePath("/branding/Bulwark_Favicon.svg"),
+      icon: withBasePath("/branding/MailSonic_Favicon.svg"),
       apple: withBasePath("/apple-touch-icon.png"),
     },
   };
@@ -176,7 +176,7 @@ export async function generateMetadata(): Promise<Metadata> {
   // /api/config, app/manifest.ts, and /api/pwa-icon already do. Resolve the
   // request host and prefer its override; fall back to the global
   // admin/env/default value when the host has no favicon override (#585).
-  const faviconUrl = await brandedValue("faviconUrl", "/branding/Bulwark_Favicon.svg");
+  const faviconUrl = await brandedValue("faviconUrl", "/branding/MailSonic_Favicon.svg");
   // Localize the <head> description to match the UI language; a hardcoded
   // English description is another signal that makes Chrome offer to
   // "translate this page". Resolve the locale from the request path, since this

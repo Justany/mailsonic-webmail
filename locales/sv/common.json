@@ -693,6 +693,12 @@
     "keyboard_shortcuts": "Tangentbordsgenvägar",
     "email_source": "E-postkälla",
     "draft_banner": "Det här meddelandet är ett utkast",
+    "sent_receipt": {
+      "read_on": "Läst {date}",
+      "read_by_on": "Läst av {name} {date}",
+      "none": "Ingen bekräftelse mottagen",
+      "none_others": "Ingen bekräftelse från de andra mottagarna"
+    },
     "own_response": {
       "replied_on": "Du svarade på det här meddelandet {date}.",
       "replied": "Du har svarat på det här meddelandet.",
@@ -2508,6 +2514,7 @@
         "tag": "Etikettera",
         "spam": "Rapportera skräppost",
         "not_spam": "Inte skräppost",
+        "pin": "Fäst",
         "order_label": "Ordning",
         "order_description": "Dra en knapp eller flytta den med pilarna.",
         "order_plugin_limit": "Ett meddelande visar de första {count} knapparna från insticksprogram; resten finns i dess meny.",

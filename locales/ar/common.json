@@ -693,6 +693,12 @@
     "keyboard_shortcuts": "اختصارات لوحة المفاتيح",
     "email_source": "مصدر الرسالة",
     "draft_banner": "هذه الرسالة مسودة",
+    "sent_receipt": {
+      "read_on": "قُرئت في {date}",
+      "read_by_on": "قرأها {name} في {date}",
+      "none": "لم يصل أي تأكيد قراءة",
+      "none_others": "لا تأكيد من المستلمين الآخرين"
+    },
     "own_response": {
       "replied_on": "لقد رددت على هذه الرسالة في {date}.",
       "replied": "لقد رددت على هذه الرسالة.",
@@ -2498,6 +2504,7 @@
         "tag": "وسم",
         "spam": "تمييز كبريد مزعج",
         "not_spam": "ليس مزعجًا",
+        "pin": "تثبيت",
         "order_label": "الترتيب",
         "order_description": "اسحب زرًا أو استخدم أسهمه لنقله.",
         "order_plugin_limit": "تعرض الرسالة أول {count} من أزرار الإضافات، والباقي في قائمتها.",

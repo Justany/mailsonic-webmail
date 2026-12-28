@@ -693,6 +693,12 @@
     "keyboard_shortcuts": "میانبرهای صفحه کلید",
     "email_source": "منبع ایمیل",
     "draft_banner": "این پیام یک پیش‌نویس است",
+    "sent_receipt": {
+      "read_on": "در {date} خوانده شد",
+      "read_by_on": "{name} در {date} خواند",
+      "none": "تأییدی دریافت نشد",
+      "none_others": "تأییدی از دیگر گیرندگان نرسیده است"
+    },
     "own_response": {
       "replied_on": "شما در {date} به این پیام پاسخ دادید.",
       "replied": "شما به این پیام پاسخ دادید.",
@@ -2508,6 +2514,7 @@
         "corner_top-right": "بالا راست",
         "corner_bottom-left": "پایین چپ",
         "corner_bottom-right": "پایین راست",
+        "pin": "سنجاق کردن",
         "not_spam": "هرزنامه نیست"
       },
       "default_mail_program": {

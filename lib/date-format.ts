@@ -80,7 +80,7 @@ function cachedDateFormat(locale: string | undefined, options: Intl.DateTimeForm
 export function formatDate(
   date: Date | string,
   // Settings preview: render as if these were picked, without saving them.
-  overrides?: { dateFormat?: DateFormat; dateLocale?: DateLocale; listStyle?: 'mountain-view' },
+  overrides?: { dateFormat?: DateFormat; dateLocale?: DateLocale; listStyle?: 'mountain-view' | 'list' },
 ): string {
   const d = typeof date === "string" ? new Date(date) : date;
   // An unparsable receivedAt (e.g. a 5-digit year) makes Intl throw
@@ -110,6 +110,26 @@ export function formatDate(
 const formattedDates = new Map<string, string>();
 const FORMATTED_DATES_MAX = 2_000;
 
+/** French months in three letters; June and July keep four, or both would read "jui". */
+const FRENCH_LIST_MONTHS = ["jan", "fév", "mar", "avr", "mai", "juin", "juil", "aoû", "sep", "oct", "nov", "déc"];
+
+/** The day of a message row: "27 déc", with the year when it is not this one. */
+function listDay(
+  d: Date,
+  wall: { year: number; month: number; day: number },
+  thisYear: boolean,
+  uiLocale: string | undefined,
+  timeZone: string | undefined,
+): string {
+  if (uiLocale?.split("-")[0] === "fr") {
+    const day = `${wall.day} ${FRENCH_LIST_MONTHS[wall.month - 1]}`;
+    return thisYear ? day : `${day} ${wall.year}`;
+  }
+  return cachedDateFormat(uiLocale, {
+    timeZone, month: "short", day: "numeric", ...(thisYear ? {} : { year: "numeric" as const }),
+  }).format(d);
+}
+
 function formatDateUncached(
   d: Date,
   now: Date,
@@ -118,7 +138,7 @@ function formatDateUncached(
   dateLocale: DateLocale | undefined,
   timeFormat: string | undefined,
   timeZone: string,
-  listStyle: 'mountain-view' | undefined,
+  listStyle: 'mountain-view' | 'list' | undefined,
 ): string {
   // Names (weekday, month) follow the UI language: `en` alone resolves to
   // en-US in Intl; everything else uses the language subtag as-is and lets
@@ -176,6 +196,12 @@ function formatDateUncached(
     dWall.year === nowWall.year &&
     dWall.month === nowWall.month &&
     dWall.day === nowWall.day;
+  // Message rows: always the day, plus the time for today's mail. An explicit
+  // numeric date format in the settings still wins.
+  if (listStyle === 'list' && (dateLocale ?? "auto") === "auto") {
+    const day = listDay(d, dWall, dWall.year === nowWall.year, uiLocale, timeZone);
+    return isSameDay ? `${day} ${timeStr}` : day;
+  }
   if (isSameDay) return timeStr;
 
   if (listStyle === 'mountain-view') {

@@ -56,6 +56,7 @@ export function migrateSettings(persisted: unknown, version: number): SettingsSt
   migrateUndoSendDefault(state);
   migrateTrustedSendersBookDefault(state);
   migrateFocusOutlineDefault(state);
+  migrateMessageListDefaults(state);
   if (version < 18) migrateUnifiedCrossAccountDefault(state);
   migrateConfirmBulkDeleteDefault(state);
   // v15: attachments always sit under the header; the setting is gone.
@@ -171,6 +172,21 @@ function migrateFocusOutlineDefault(state: Record<string, unknown>): void {
   if (state.focusRing !== 'normal' || state.focusAlwaysVisible === true) return;
   const chosen = Array.isArray(state.explicitSettings) && state.explicitSettings.includes('focusRing');
   if (!chosen) state.focusRing = 'off';
+}
+
+/**
+ * v20: the list is grouped by date and its hover buttons start with Pin. The
+ * old values the user never chose were only the old defaults and move on;
+ * chosen ones stay. Imports and server copies from older builds go through
+ * this too.
+ */
+function migrateMessageListDefaults(state: Record<string, unknown>): void {
+  const chosen = (key: string) => Array.isArray(state.explicitSettings) && state.explicitSettings.includes(key);
+  if (state.groupListByDate === false && !chosen('groupListByDate')) state.groupListByDate = true;
+  const actions = state.hoverActions;
+  if (Array.isArray(actions) && actions.join() === 'delete,star,markRead,archive' && !chosen('hoverActions')) {
+    state.hoverActions = ['pin', 'star', 'markRead', 'archive', 'delete'];
+  }
 }
 
 /**

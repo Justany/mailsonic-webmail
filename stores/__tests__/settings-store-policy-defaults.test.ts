@@ -124,9 +124,9 @@ describe('admin policy defaults (#1248)', () => {
   it('skips a hover action preset with an unknown or repeated action, and says so', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     loadPolicy({ defaults: { hoverActions: ['delete', 'launchRockets'] } });
-    expect(settings().hoverActions).toEqual(['delete', 'star', 'markRead', 'archive']);
+    expect(settings().hoverActions).toEqual(['pin', 'star', 'markRead', 'archive', 'delete']);
     loadPolicy({ defaults: { hoverActions: ['delete', 'delete'] } });
-    expect(settings().hoverActions).toEqual(['delete', 'star', 'markRead', 'archive']);
+    expect(settings().hoverActions).toEqual(['pin', 'star', 'markRead', 'archive', 'delete']);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('defaults.hoverActions'));
     warn.mockRestore();
   });
@@ -134,7 +134,7 @@ describe('admin policy defaults (#1248)', () => {
   it('presets where the team and plugin buttons go, as the setting keeps them (#2136)', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     loadPolicy({ defaults: { hoverActions: ['delete', 'plugin:snooze'] } });
-    expect(settings().hoverActions).toEqual(['delete', 'star', 'markRead', 'archive']);
+    expect(settings().hoverActions).toEqual(['pin', 'star', 'markRead', 'archive', 'delete']);
     warn.mockRestore();
     const order = ['delete', 'star', 'markRead', 'plugin:snooze:snooze', 'archive', 'team'];
     loadPolicy({ defaults: { hoverActions: order } });
@@ -145,7 +145,7 @@ describe('admin policy defaults (#1248)', () => {
     loadPolicy({ defaults: { hoverActions: ['spam'] } });
     expect(settings().hoverActions).toEqual(['spam']);
     loadPolicy({ defaults: {} });
-    expect(settings().hoverActions).toEqual(['delete', 'star', 'markRead', 'archive']);
+    expect(settings().hoverActions).toEqual(['pin', 'star', 'markRead', 'archive', 'delete']);
   });
 
   it('presets the attachment reminder words for a user who never changed them (#1672)', () => {

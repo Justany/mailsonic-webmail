@@ -693,6 +693,12 @@
     "keyboard_shortcuts": "Tastatursnarveier",
     "email_source": "Meldingskilde",
     "draft_banner": "Denne meldingen er et utkast",
+    "sent_receipt": {
+      "read_on": "Lest {date}",
+      "read_by_on": "Lest av {name} {date}",
+      "none": "Ingen bekreftelse mottatt",
+      "none_others": "Ingen bekreftelse fra de andre mottakerne"
+    },
     "own_response": {
       "replied_on": "Du svarte på denne meldingen {date}.",
       "replied": "Du har svart på denne meldingen.",
@@ -2500,6 +2506,7 @@
         "tag": "Etikett",
         "spam": "Merk som søppelpost",
         "not_spam": "Ikke søppelpost",
+        "pin": "Fest",
         "order_label": "Rekkefølge",
         "order_description": "Dra en knapp, eller bruk pilene for å flytte den.",
         "order_plugin_limit": "En e-post viser de første {count} knappene fra tillegg; resten finner du i menyen.",

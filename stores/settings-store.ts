@@ -345,7 +345,7 @@ export const useSettingsStore = create<SettingsState>()(
     }),
     {
       name: 'settings-storage',
-      version: 19,
+      version: 20,
       migrate: migrateSettings,
       // Only the user's own settings are stored, never what a theme put over them.
       partialize: (state) => {

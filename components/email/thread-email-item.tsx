@@ -16,7 +16,7 @@ import { useBrandLogo } from "@/hooks/use-brand-domain";
 import { Paperclip, Star, Circle, CheckSquare, Square, Reply, Forward, CalendarClock } from "@/components/icons";
 import { useEmailDrag } from "@/hooks/use-email-drag";
 import { useLongPress } from "@/hooks/use-long-press";
-import { isModifiedClick, pickFromOpen, pickRowsOnClick } from "@/components/email/list-row-parts";
+import { isModifiedClick, OPEN_ROW_TINT, pickFromOpen, pickRowsOnClick } from "@/components/email/list-row-parts";
 import { useEmailStore } from "@/stores/email-store";
 import { useEmailStoreApi } from "@/hooks/use-email-store-api";
 import { useShallow } from "zustand/react/shallow";
@@ -143,7 +143,7 @@ export function ThreadEmailItem({
     label: rowLabel([
       isUnread && t('unread'),
       senderName,
-      formatDate(emailListDate(email)),
+      formatDate(emailListDate(email), { listStyle: 'list' }),
       isStarred && tStatus('starred'),
       isAnswered && tStatus('replied'),
       isForwarded && tStatus('forwarded'),
@@ -174,7 +174,7 @@ export function ThreadEmailItem({
     const facts = {
       email, level: 2 as const, last: isLast, names: senderName, subject: displayText(email.subject) || t('no_subject'),
       unread: isUnread, starred: !!isStarred, flagColor: flagColorOf(email.keywords), answered: !!isAnswered, forwarded: !!isForwarded,
-      attachment: email.hasAttachment, priority: emailPriority(email), date: formatDate(emailListDate(email)), size: email.size,
+      attachment: email.hasAttachment, priority: emailPriority(email), date: formatDate(emailListDate(email), { listStyle: 'list' }), size: email.size,
       total: 1, unreadCount: isUnread ? 1 : 0, tagIds: showTagChips ? tagIds : [], tagScope,
       checked: isChecked, selectLabel, onCheck: handleCheckboxClick,
       onToggleStar: onToggleStar && (() => onToggleStar(email)),
@@ -194,7 +194,7 @@ export function ThreadEmailItem({
         data-checked={isChecked ? "" : undefined}
         className={cn(
           "relative cursor-pointer select-none",
-          selected ? "bg-selection" : isChecked ? "bg-accent/40" : "hover:bg-muted/50",
+          selected ? OPEN_ROW_TINT : isChecked ? "bg-accent/40" : "hover:bg-muted/50",
           !isLast && "border-b border-border/30",
           isDragging && "opacity-50",
         )}
@@ -212,13 +212,10 @@ export function ThreadEmailItem({
       className={cn(
         "relative cursor-pointer select-none transition-all duration-150",
         "ps-12 pe-4",
-        "border-s-2 border-l-transparent",
-        selected
-          ? "bg-selection border-l-primary"
-          : "hover:bg-muted/50",
-        isUnread && !selected && "bg-warning/10",
+        selected ? OPEN_ROW_TINT : "hover:bg-muted/50",
         !isLast && "border-b border-border/30",
-        isChecked && "ring-2 ring-primary/20 bg-accent/40",
+        isChecked && "ring-2 ring-primary/20",
+        isChecked && !selected && "bg-accent/40",
         isDragging && "opacity-50 scale-[0.98] ring-2 ring-primary/30",
         isPressed && "bg-muted scale-[0.98] ring-2 ring-primary/30"
       )}
@@ -326,7 +323,7 @@ export function ThreadEmailItem({
                 ? "text-foreground font-medium"
                 : "text-muted-foreground"
             )}>
-              {formatDate(emailListDate(email))}
+              {formatDate(emailListDate(email), { listStyle: 'list' })}
             </span>
           </div>
         </div>

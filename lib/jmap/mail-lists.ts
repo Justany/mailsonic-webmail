@@ -14,6 +14,8 @@ import { type JmapMethodResponse } from "./core/protocol";
 import { answerAt, assertQuerySucceeded, methodErrorMessage, methodErrorOf, requireResult, resultOf } from "./core/calls";
 import { buildEmailSort, compareEmails, hasKeywordLevels, hasTextLevels, type KeywordSortPolarity, type SortLevel } from "@/lib/message-list-order";
 import { authenticationResultsOnReceipt, isImportedMessage, parseAuthenticationResults, parseSpamAI, parseSpamLLM, parseSpamScore, spamHeaderOnReceipt } from "@/lib/email-headers";
+import { isReceiptContentType, receiptDate, reportsDisplayed, type ReadReceipt } from "@/lib/received-receipts";
+import { stripMessageIdBrackets } from "@/lib/email-threading";
 import { bodyTextState, hasSeveralBodyParts } from "@/lib/body-parts";
 import { addBodyMediaToAttachments, needsHtmlForPictures } from "./body-media-attachments";
 import { EMAIL_LIST_PROPERTIES, type JMAPEmailHeader, KEYWORD_SORT_PROBE_RETRY_MS, LIST_ATTACHMENT_BODY_PROPERTIES, OPEN_EMAIL_MAX_BODY_BYTES, TRUNCATED_BODY_REFETCH_MAX_BYTES, applyListAuthenticationResults, computeHasMore, draftThreadCalls, draftThreadsFrom, namespaceMailboxIds, threadCountsFrom } from "./email-list";
@@ -25,6 +27,11 @@ import { EMAIL_LIST_PROPERTIES, type JMAPEmailHeader, KEYWORD_SORT_PROBE_RETRY_M
  * reader then says "You replied" without the date.
  */
 const RESPONSE_CANDIDATES_LIMIT = 50;
+// Sent mails per receipt lookup, and the answers to them looked at: ordinary
+// replies name the mail as a receipt does.
+const RECEIPT_LOOKUP_IDS = 25;
+const RECEIPT_CANDIDATES_LIMIT = 250;
+const RECEIPT_NOTIFICATION_MAX_BYTES = 64 * 1024;
 
 /** Header fields RFC 8621 gives a structure, which have no asText form (lower case). */
 const STRUCTURED_HEADERS = new Set([
@@ -32,6 +39,22 @@ const STRUCTURED_HEADERS = new Set([
   'message-id', 'in-reply-to', 'references', 'resent-message-id', 'date', 'resent-date',
   'list-help', 'list-unsubscribe', 'list-subscribe', 'list-post', 'list-owner', 'list-archive',
 ]);
+
+interface ReceiptPart {
+  blobId?: string | null;
+  type?: string | null;
+  subParts?: ReceiptPart[] | null;
+}
+
+function notificationPart(part: ReceiptPart | undefined): ReceiptPart | undefined {
+  if (!part) return undefined;
+  if (part.type?.toLowerCase() === "message/disposition-notification") return part;
+  for (const child of part.subParts ?? []) {
+    const found = notificationPart(child);
+    if (found) return found;
+  }
+  return undefined;
+}
 
 export class MailListSteps {
   constructor(private readonly c: ClientHost) {}
@@ -736,6 +759,63 @@ export class MailListSteps {
     const [name, result] = answerAt(response, 1) ?? [];
     if (name !== "Email/get" || !result) throw new Error(methodErrorMessage(response, `Email/query for the responses to ${messageId} failed`));
     return (result.list ?? []) as Email[];
+  }
+  /**
+   * The read receipts that name one of `messageIds` (bare, no brackets) and
+   * say it was displayed (lib/received-receipts.ts). Stalwart matches the
+   * whole In-Reply-To value, so both spellings of the id are asked for. Only
+   * the receipts themselves, never the replies, are read past their headers.
+   */
+  async queryReadReceipts(messageIds: string[], accountId?: string): Promise<ReadReceipt[]> {
+    const targetAccountId = accountId || this.c.accountId;
+    const found: ReadReceipt[] = [];
+    for (const ids of batched(messageIds, RECEIPT_LOOKUP_IDS)) {
+      const response = await sendBatch(this.c.transport, [
+        call("Email/query", {
+          accountId: targetAccountId,
+          filter: { operator: "OR", conditions: ids.flatMap((id) => [{ header: ["In-Reply-To", id] }, { header: ["In-Reply-To", `<${id}>`] }]) },
+          sort: [{ property: "receivedAt", isAscending: false }],
+          limit: RECEIPT_CANDIDATES_LIMIT,
+        }),
+        call("Email/get", {
+          accountId: targetAccountId,
+          "#ids": { resultOf: "0", name: "Email/query", path: "/ids" },
+          properties: ["id", "from", "sentAt", "receivedAt", "inReplyTo", "header:Content-Type"],
+        }, "1"),
+      ]);
+      const result = resultOf(answerAt(response, 1), "Email/get");
+      if (!result) throw new Error(methodErrorMessage(response, "Email/query for read receipts failed"));
+      const reports = ((result.list ?? []) as Array<Email & { "header:Content-Type"?: string | null }>)
+        .filter((email) => email.from?.[0]?.email && isReceiptContentType(email["header:Content-Type"] ?? undefined));
+      if (reports.length === 0) continue;
+      const displayed = await this.displayedReceipts(reports.map((email) => email.id), targetAccountId);
+      for (const email of reports) {
+        if (!displayed.has(email.id)) continue;
+        const { name, email: address } = email.from![0];
+        found.push({ messageIds: (email.inReplyTo ?? []).map(stripMessageIdBrackets), name: name || undefined, email: address, readAt: receiptDate(email) });
+      }
+    }
+    return found;
+  }
+  /** Of these receipts, those whose notification part says the mail was displayed. */
+  private async displayedReceipts(ids: string[], accountId: string): Promise<Set<string>> {
+    const emails = await mail.getEmailObjects<{ id: string; bodyStructure?: ReceiptPart }>(this.c.transport, accountId, ids, {
+      properties: ["id", "bodyStructure"],
+      bodyProperties: ["partId", "blobId", "type", "subParts"],
+    }, { onError: 'throw', message: "Email/get for read receipts failed" });
+    const displayed = new Set<string>();
+    await Promise.all((emails.list ?? []).map(async (email) => {
+      const part = notificationPart(email.bodyStructure);
+      if (!part?.blobId) return;
+      try {
+        const bytes = await this.c.api.fetchBlobArrayBuffer(part.blobId, undefined, "text/plain", accountId, RECEIPT_NOTIFICATION_MAX_BYTES);
+        if (reportsDisplayed(new TextDecoder().decode(bytes))) displayed.add(email.id);
+      } catch (error) {
+        // One unreadable receipt must not hide the others.
+        debug.warn("jmap", "Failed to read a read receipt:", error);
+      }
+    }));
+    return displayed;
   }
   /**
    * Lightweight Sent-folder read for compose recipient autocomplete: fetches

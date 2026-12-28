@@ -1,3 +1,5 @@
+import { firstHeaderValue } from '@/lib/header-value';
+import { isReceiptContentType, receiptDate, type ReadReceipt } from '@/lib/received-receipts';
 import type { KeywordDiscoveryResult } from '@/lib/jmap/client-interface';
 import type { Email, Thread, EmailAddress } from '@/lib/jmap/types';
 import { compareEmails, type SortLevel } from '@/lib/message-list-order';
@@ -312,5 +314,14 @@ export class DemoMailLists extends DemoDomain {
     return this.data.emails
       .filter((e) => !e.keywords.$draft && (namesMessage(e.inReplyTo) || namesMessage(e.references)))
       .map((e) => structuredClone(e));
+  }
+
+  async queryReadReceipts(messageIds: string[]): Promise<ReadReceipt[]> {
+    return this.data.emails.flatMap((email) => {
+      const named = (email.inReplyTo ?? []).map(stripMessageIdBrackets);
+      const from = email.from?.[0];
+      if (!from?.email || !named.some((id) => messageIds.includes(id)) || !isReceiptContentType(firstHeaderValue(email.headers, 'Content-Type'))) return [];
+      return [{ messageIds: named, name: from.name, email: from.email, readAt: receiptDate(email) }];
+    });
   }
 }

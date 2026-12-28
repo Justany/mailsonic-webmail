@@ -408,3 +408,24 @@ describe('settings stored before 1.10.0', () => {
     expect(out.preferredIdentityIds).toEqual({});
   });
 });
+
+describe('message list defaults', () => {
+  const former = ['delete', 'star', 'markRead', 'archive'];
+  const current = ['pin', 'star', 'markRead', 'archive', 'delete'];
+
+  it('moves untouched old defaults to the new ones', () => {
+    const next = migrate({ groupListByDate: false, hoverActions: former, explicitSettings: [] }, 19);
+    expect(next.groupListByDate).toBe(true);
+    expect(next.hoverActions).toEqual(current);
+  });
+
+  it('keeps what the user chose', () => {
+    const next = migrate({ groupListByDate: false, hoverActions: former, explicitSettings: ['groupListByDate', 'hoverActions'] }, 19);
+    expect(next.groupListByDate).toBe(false);
+    expect(next.hoverActions).toEqual(former);
+  });
+
+  it('leaves other hover actions alone', () => {
+    expect(migrate({ hoverActions: ['spam'], explicitSettings: [] }, 19).hoverActions).toEqual(['spam']);
+  });
+});

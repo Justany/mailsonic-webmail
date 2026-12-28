@@ -3,6 +3,7 @@
  * opened message ask for, and what rides along with a list page (thread
  * sizes, the drafts' conversations).
  */
+import { applyListReceiptRequest, LIST_RECEIPT_PROPERTIES } from "@/lib/received-receipts";
 import { call, type Call } from "./core/batch";
 import { KEYWORD_DRAFT } from './patch-pointer';
 import { scopedKeys } from './scoped-ids';
@@ -60,6 +61,9 @@ export const EMAIL_LIST_PROPERTIES = [
   "header:Received:all",
   // X-Priority and Importance, for the high/low priority mark on rows (#1809).
   ...LIST_PRIORITY_PROPERTIES,
+  // Whether a sent mail asked for a read receipt, and the id a receipt names.
+  "messageId",
+  ...LIST_RECEIPT_PROPERTIES,
 ] as const;
 
 function headerStrings(raw: unknown): string[] | undefined {
@@ -75,12 +79,13 @@ function headerStrings(raw: unknown): string[] | undefined {
  * imported file, are left out and marked authenticationResultsIgnored. A row
  * without the Received lines (the offline store keeps only what it synced)
  * is judged by its results alone, as before. The priority headers become
- * `priority` (applyListPriority).
+ * `priority` (applyListPriority), the receipt request `receiptRequested`.
  */
 export function applyListAuthenticationResults(emails: Email[]): Email[] {
   for (const email of emails) {
     const record = email as unknown as Record<string, unknown>;
     applyListPriority(record);
+    applyListReceiptRequest(record);
     const headers = headerStrings(record["header:Authentication-Results:all"]);
     const received = headerStrings(record["header:Received:all"]);
     delete record["header:Authentication-Results:all"];

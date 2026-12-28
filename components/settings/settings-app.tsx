@@ -1075,8 +1075,9 @@ export function SettingsApp({ linkSegments: routeSegments }: SettingsAppProps = 
           </div>
 
           {/* A key per page: a page opens at its top, not at the scroll offset of the one before. */}
-          <AppMain key={effectiveActiveTab} embedded={isEmbedded} label={activeTabLabel} className="relative flex-1 overflow-y-auto p-4">
-            {renderTabContent()}
+          <AppMain key={effectiveActiveTab} embedded={isEmbedded} label={activeTabLabel} className="relative flex-1 overflow-y-auto">
+            {/* The padding is not the scroller's: sticky bars would stop that far below its top. */}
+            <div className="p-4">{renderTabContent()}</div>
           </AppMain>
 
           {phoneFooter}

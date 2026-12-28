@@ -693,6 +693,12 @@
     "keyboard_shortcuts": "Bližnjice na tipkovnici",
     "email_source": "Izvorna koda sporočila",
     "draft_banner": "To sporočilo je osnutek",
+    "sent_receipt": {
+      "read_on": "Prebrano {date}",
+      "read_by_on": "{name}: prebrano {date}",
+      "none": "Potrditev ni prejeta",
+      "none_others": "Ni potrditve drugih prejemnikov"
+    },
     "own_response": {
       "replied_on": "Na to sporočilo ste odgovorili {date}.",
       "replied": "Na to sporočilo ste odgovorili.",
@@ -2507,6 +2513,7 @@
         "tag": "Označi",
         "spam": "Prijavi neželeno",
         "not_spam": "Ni neželeno",
+        "pin": "Pripni",
         "order_label": "Vrstni red",
         "order_description": "Povlecite gumb ali ga premaknite s puščicami.",
         "order_plugin_limit": "Sporočilo prikaže prva {count} gumba vtičnikov, ostali so v njegovem meniju.",

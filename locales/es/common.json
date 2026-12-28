@@ -693,6 +693,12 @@
     "keyboard_shortcuts": "Atajos de teclado",
     "email_source": "Código Fuente del Correo",
     "draft_banner": "Este mensaje es un borrador",
+    "sent_receipt": {
+      "read_on": "Leído el {date}",
+      "read_by_on": "Leído por {name} el {date}",
+      "none": "No se ha recibido confirmación",
+      "none_others": "Sin confirmación de los demás destinatarios"
+    },
     "own_response": {
       "replied_on": "Respondiste a este mensaje el {date}.",
       "replied": "Respondiste a este mensaje.",
@@ -2506,6 +2512,7 @@
         "tag": "Etiqueta",
         "spam": "Marcar como spam",
         "not_spam": "No es spam",
+        "pin": "Anclar",
         "order_label": "Orden",
         "order_description": "Arrastra un botón o usa sus flechas para moverlo.",
         "order_plugin_limit": "Un mensaje muestra los {count} primeros botones de complementos; los demás están en su menú.",

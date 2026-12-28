@@ -14,6 +14,7 @@ import { participantName } from "@/lib/thread-utils";
 import { cn } from "@/lib/cn";
 import { useEmailStore } from "@/stores/email-store";
 import { isIconColumn, type TableColumn, type TableColumnId } from "@/lib/table-columns";
+import { ReceiptMark } from "../sent-receipt";
 import type { RowFacts } from "./row-facts";
 
 /** A mark that is a button for the mouse; the keyboard has the row's keys and its menu (SR-01). */
@@ -51,11 +52,16 @@ function Marks({ facts, icons }: { facts: RowFacts; icons: { attachment?: boolea
     ["attachment", Paperclip, t("has_attachment"), icons.attachment && facts.attachment],
     ["junk", ShieldAlert, "", icons.junk && facts.inJunk],
   ];
-  return list.map(([part, Icon, label, on, className]) => on && (
-    <span key={part} data-mark={part} className="shrink-0" title={label || undefined}>
-      <Icon className={cn("h-3.5 w-3.5 text-muted-foreground", className)} aria-hidden="true" />
-    </span>
-  ));
+  return (
+    <>
+      {list.map(([part, Icon, label, on, className]) => on && (
+        <span key={part} data-mark={part} className="shrink-0" title={label || undefined}>
+          <Icon className={cn("h-3.5 w-3.5 text-muted-foreground", className)} aria-hidden="true" />
+        </span>
+      ))}
+      <ReceiptMark receipt={facts.receipt ?? null} />
+    </>
+  );
 }
 
 function ThreadToggle({ thread }: { thread: NonNullable<RowFacts["thread"]> }) {

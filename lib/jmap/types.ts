@@ -66,6 +66,8 @@ export interface Email extends JmapEmail {
   headers?: Record<string, string | string[]>;
   /** High or low priority from X-Priority / Importance, set by list fetches (lib/message-priority.ts). */
   priority?: 'high' | 'low';
+  /** The mail asks its readers for a receipt (Disposition-Notification-To); set by list fetches. */
+  receiptRequested?: boolean;
   // Security headers parsed
   authenticationResults?: AuthenticationResults;
   /** See authenticationResultsOnReceipt (lib/email-headers.ts); set by the full message fetch. */

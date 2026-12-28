@@ -112,25 +112,23 @@ function SettingsNav({ embedded }: { embedded: boolean }) {
   );
 }
 
-/** The row of section names at a page's top (SectionNav); the admin console draws it too. */
-export function SectionNavSkeleton({ className, secondRow }: { className?: string; secondRow?: string }) {
+/** The tabs at a page's top (SectionNav); the admin console draws it too. */
+export function SectionNavSkeleton({ className }: { className?: string }) {
   return (
-    <div className={cn("flex flex-wrap gap-x-5 gap-y-1 mb-6", className)}>
+    <div className={cn("mb-6 flex h-11 items-center gap-x-6 overflow-hidden border-b border-border", className)}>
       {repeat(4, (i) => (
-        <span className="block py-1"><Line className="text-sm" bar="h-3" w={`${3.5 + ((i * 3) % 4)}rem`} /></span>
+        <span className="block shrink-0"><Line className="text-sm" bar="h-3" w={`${3.5 + ((i * 3) % 4)}rem`} /></span>
       ))}
-      {secondRow ? <span className={cn("basis-full py-1", secondRow)}><Line className="text-sm" bar="h-3" w="12rem" /></span> : null}
     </div>
   );
 }
 
-/** A settings page: the section jump row, then sections of rows (settings-section.tsx). */
+/** A settings page: the section tabs, then sections of rows (settings-section.tsx). */
 function SettingsPage({ sections }: { sections: number }) {
   return (
     <>
-      {/* The section jump row; none on a page with one section, two lines on
-          Accessibility (app/boot-skeleton.css). */}
-      <SectionNavSkeleton className="boot-settings-one-section:hidden" secondRow="hidden boot-settings-two-rows:block" />
+      {/* The section tabs; none on a page with one section (app/boot-skeleton.css). */}
+      <SectionNavSkeleton className="boot-settings-one-section:hidden" />
       <div className="space-y-8">
         {repeat(sections, (s) => (
           <div className="space-y-4">

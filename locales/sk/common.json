@@ -693,6 +693,12 @@
     "keyboard_shortcuts": "Klávesové skratky",
     "email_source": "Zdrojový kód e-mailu",
     "draft_banner": "Táto správa je koncept",
+    "sent_receipt": {
+      "read_on": "Prečítané {date}",
+      "read_by_on": "{name} prečítal(a) {date}",
+      "none": "Potvrdenie neprišlo",
+      "none_others": "Od ostatných príjemcov potvrdenie neprišlo"
+    },
     "own_response": {
       "replied_on": "Na túto správu ste odpovedali {date}.",
       "replied": "Na túto správu ste odpovedali.",
@@ -2502,6 +2508,7 @@
         "tag": "Štítok",
         "spam": "Označiť ako spam",
         "not_spam": "Nie je spam",
+        "pin": "Pripnúť",
         "order_label": "Poradie",
         "order_description": "Presuňte tlačidlo myšou alebo ho posuňte šípkami.",
         "order_plugin_limit": "Správa zobrazuje prvé {count} tlačidlá doplnkov, ostatné sú v jej ponuke.",

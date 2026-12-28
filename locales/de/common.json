@@ -693,6 +693,12 @@
     "keyboard_shortcuts": "Tastaturkürzel",
     "email_source": "E-Mail-Quelltext",
     "draft_banner": "Diese Nachricht ist ein Entwurf",
+    "sent_receipt": {
+      "read_on": "Gelesen am {date}",
+      "read_by_on": "Gelesen von {name} am {date}",
+      "none": "Keine Bestätigung erhalten",
+      "none_others": "Keine Bestätigung von den anderen Empfängern"
+    },
     "own_response": {
       "replied_on": "Sie haben am {date} auf diese Nachricht geantwortet.",
       "replied": "Sie haben auf diese Nachricht geantwortet.",
@@ -2501,6 +2507,7 @@
         "tag": "Label",
         "spam": "Als Spam markieren",
         "not_spam": "Kein Spam",
+        "pin": "Anheften",
         "order_label": "Reihenfolge",
         "order_description": "Ziehen Sie eine Schaltfläche oder verschieben Sie sie mit ihren Pfeilen.",
         "order_plugin_limit": "Eine Nachricht zeigt die ersten {count} Plugin-Schaltflächen, die übrigen stehen in ihrem Menü.",

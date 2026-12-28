@@ -369,14 +369,14 @@ describe('settings plugin hooks', () => {
 
     // A reset the same: nothing when it only drops places, the actions alone otherwise.
     after.mockClear();
-    useSettingsStore.setState({ hoverActions: ['plugin:p:later', 'delete', 'star', 'markRead', 'archive'] });
+    useSettingsStore.setState({ hoverActions: ['plugin:p:later', 'pin', 'star', 'markRead', 'archive', 'delete'] });
     useSettingsStore.getState().resetSettings(['hoverActions']);
     await flush();
     expect(after).not.toHaveBeenCalled();
     useSettingsStore.setState({ hoverActions: ['team', 'star'] });
     useSettingsStore.getState().resetSettings(['hoverActions']);
     await flush();
-    expect(after).toHaveBeenCalledWith({ key: 'hoverActions', value: ['delete', 'star', 'markRead', 'archive'], previous: ['star'] });
+    expect(after).toHaveBeenCalledWith({ key: 'hoverActions', value: ['pin', 'star', 'markRead', 'archive', 'delete'], previous: ['star'] });
   });
 
   it('lets no plugin hold up turning proofreading off, overall or for one plugin (#1397)', async () => {

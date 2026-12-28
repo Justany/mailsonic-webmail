@@ -693,6 +693,12 @@
     "keyboard_shortcuts": "Dreceres de teclat",
     "email_source": "Codi font del correu",
     "draft_banner": "Aquest missatge és un esborrany",
+    "sent_receipt": {
+      "read_on": "Llegit el {date}",
+      "read_by_on": "Llegit per {name} el {date}",
+      "none": "No s’ha rebut cap confirmació",
+      "none_others": "Cap confirmació dels altres destinataris"
+    },
     "own_response": {
       "replied_on": "Heu respost aquest missatge el {date}.",
       "replied": "Heu respost aquest missatge.",
@@ -2503,6 +2509,7 @@
         "tag": "Etiqueta",
         "spam": "Marca com a brossa",
         "not_spam": "No és brossa",
+        "pin": "Fixa",
         "order_label": "Ordre",
         "order_description": "Arrossegueu un botó o feu servir les fletxes per moure'l.",
         "order_plugin_limit": "Un missatge mostra els {count} primers botons dels connectors; la resta són al seu menú.",

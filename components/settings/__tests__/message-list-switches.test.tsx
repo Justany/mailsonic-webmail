@@ -97,15 +97,15 @@ describe('group by date', () => {
       .querySelector('button[role="switch"]')!;
 
   describe('Group by date in Settings → Message list', () => {
-    it('is off by default and turns groupListByDate on', () => {
+    it('is on by default and turns groupListByDate off', () => {
       render(<MessageListSettings />);
       expect(screen.getByText('group_by_date.description')).toBeInTheDocument();
-      expect(toggle()).toHaveAttribute('aria-checked', 'false');
+      expect(toggle()).toHaveAttribute('aria-checked', 'true');
 
       act(() => { fireEvent.click(toggle()); });
 
-      expect(useSettingsStore.getState().groupListByDate).toBe(true);
-      expect(toggle()).toHaveAttribute('aria-checked', 'true');
+      expect(useSettingsStore.getState().groupListByDate).toBe(false);
+      expect(toggle()).toHaveAttribute('aria-checked', 'false');
     });
 
     it('is hidden when hidden by policy', () => {

@@ -693,6 +693,12 @@
     "keyboard_shortcuts": "Raccourcis clavier",
     "email_source": "Source de l'email",
     "draft_banner": "Ce message est un brouillon",
+    "sent_receipt": {
+      "read_on": "Lu le {date}",
+      "read_by_on": "Lu par {name} le {date}",
+      "none": "Pas de confirmation reçue",
+      "none_others": "Pas de confirmation des autres destinataires"
+    },
     "own_response": {
       "replied_on": "Vous avez répondu à ce message le {date}.",
       "replied": "Vous avez répondu à ce message.",
@@ -2504,6 +2510,7 @@
         "tag": "Étiquette",
         "spam": "Marquer comme spam",
         "not_spam": "Non indésirable",
+        "pin": "Épingler",
         "order_label": "Ordre",
         "order_description": "Faites glisser un bouton ou utilisez ses flèches pour le déplacer.",
         "order_plugin_limit": "Un message affiche les {count} premiers boutons des plugins ; les autres sont dans son menu.",

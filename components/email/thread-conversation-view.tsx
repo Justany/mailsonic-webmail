@@ -119,6 +119,8 @@ import { AskPlace, readerPlace } from "./mail-ask";
 import { ConversationHeaderActions, type ConversationActions } from "./conversation-header-actions";
 import { PhishingMarkBanner } from "./phishing-mark-banner";
 import { OwnResponseBanner, hasOwnResponse } from "./own-response-banner";
+import { SentReceiptBanner } from "./sent-receipt";
+import { asksForReceipt } from "@/lib/received-receipts";
 import { LicenseActivationBanner } from "./license-activation-banner";
 import { IS_DESKTOP_BUILD } from "@/lib/desktop/flag";
 import { findBulwarkLicenseAttachment } from "@/lib/license-mail";
@@ -1131,6 +1133,7 @@ export function ConversationEmailBody({
         </div>
       )}
       {hasOwnResponse(email) && <OwnResponseBanner email={email} blobSource={source} className="border-b-0 bg-muted/50 px-4 sm:px-4" />}
+      {asksForReceipt(email) && <SentReceiptBanner email={email} blobSource={source} className="border-b-0 bg-muted/50 px-4 sm:px-4" />}
       {licenseAttachment && (
         <LicenseActivationBanner
           key={emailKeyFor(email)}

@@ -1,5 +1,6 @@
 "use client";
 
+import { peekReadReceipts, requestReadReceipts, type LoadReadReceipts, type ReadReceiptSource } from "@/lib/received-receipts";
 import { useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import type { Attachment, Email, Mailbox } from "@/lib/jmap/types";
 import type { IJMAPClient } from "@/lib/jmap/client-interface";
@@ -68,7 +69,7 @@ export function useMailAttachments({
   // effects in the same commit.
   // `memory` names the login and account for what is remembered between
   // visits (lib/list-attachment-memory.ts); null while the login is unknown.
-  const listRowSourceRef = useRef<(email: Email) => { source: ListAttachmentSource; accountId?: string; memory: string | null } | null>(() => null);
+  const listRowSourceRef = useRef<(email: Email) => { source: ListAttachmentSource & ReadReceiptSource; accountId?: string; memory: string | null } | null>(() => null);
   useLayoutEffect(() => {
     const memoryScope = (loginId: string | null | undefined, source: IJMAPClient, accountId: string | undefined) =>
       loginId ? listAttachmentScope(loginId, accountId ?? source.getAccountId()) : null;
@@ -113,6 +114,15 @@ export function useMailAttachments({
       const memory = listRowSourceRef.current(email)?.memory;
       return memory ? rememberedListAttachment(memory, email.id) : undefined;
     };
+    const receipts: LoadReadReceipts = (email, onLoad) => {
+      const target = listRowSourceRef.current(email);
+      return target ? requestReadReceipts(target.source, target.accountId, email, onLoad) : () => {};
+    };
+    receipts.peek = (email) => {
+      const target = listRowSourceRef.current(email);
+      return target ? peekReadReceipts(target.source, target.accountId, email) : undefined;
+    };
+    load.receipts = receipts;
     return load;
   }, []);
 

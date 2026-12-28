@@ -693,6 +693,12 @@
     "keyboard_shortcuts": "Īsinājumtaustiņi",
     "email_source": "Vēstules avota kods",
     "draft_banner": "Šī vēstule ir melnraksts",
+    "sent_receipt": {
+      "read_on": "Izlasīts {date}",
+      "read_by_on": "{name} izlasīja {date}",
+      "none": "Apstiprinājums nav saņemts",
+      "none_others": "No pārējiem saņēmējiem apstiprinājuma nav"
+    },
     "own_response": {
       "replied_on": "Jūs atbildējāt uz šo vēstuli {date}.",
       "replied": "Jūs atbildējāt uz šo vēstuli.",
@@ -2499,6 +2505,7 @@
         "tag": "Tags",
         "spam": "Mēstule",
         "not_spam": "Nav mēstule",
+        "pin": "Piespraust",
         "order_label": "Secība",
         "order_description": "Velciet pogu vai pārvietojiet to ar bultiņām.",
         "order_plugin_limit": "Vēstulē redzamas pirmās {count} spraudņu pogas, pārējās ir tās izvēlnē.",

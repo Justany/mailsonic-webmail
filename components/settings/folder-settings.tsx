@@ -889,7 +889,7 @@ function FoldersOfAccount() {
           </SettingItem>
         )}
         {selectedCount > 0 && (
-          <div className="sticky top-0 z-20 flex flex-wrap items-center gap-2 p-2.5 rounded-md border border-border bg-background">
+          <div className="sticky top-[var(--section-nav-height,0px)] z-20 flex flex-wrap items-center gap-2 p-2.5 rounded-md border border-border bg-background">
             <span className="text-sm text-foreground me-auto">
               {t('selected_count', { count: selectedCount })}
             </span>

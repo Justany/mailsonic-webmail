@@ -416,6 +416,7 @@ export function createDemoEmails(): Email[] {
       text: 'James, Michael,\n\nThe quarterly report for the board pack is attached. Engineering section is two pages: uptime, latency, Beacon status, and what next quarter costs. I kept the migration tooling as an open item rather than promising a date.\n\nShout if anything needs softening before it goes out.\n\nNora',
       attachments: [attachment('demo-blob-quarterly-report')],
       keywords: ['$seen', '$label:work'],
+      headers: { 'Disposition-Notification-To': me.email },
     }),
     mail({
       id: 'demo-email-sent-kenji', mailbox: MB.sent, date: at(2, 17, 55),
@@ -424,6 +425,7 @@ export function createDemoEmails(): Email[] {
       text: 'Dear Kenji,\n\nAll noted, thank you. I\'ll be at the AV check at 08:45 and I would love to join the dinner. One request: could my slides go on the venue machine as well? I have had a laptop die on stage once and would rather not repeat it.\n\nSee you in Lisbon,\nNora',
       keywords: ['$seen', '$label:travel'],
       inReplyTo: [mid('demo-email-kenji', 'infrasummit.example')], references: [mid('demo-email-kenji', 'infrasummit.example')],
+      headers: { 'Disposition-Notification-To': me.email },
     }),
     mail({
       id: 'demo-email-sent-sarah', mailbox: MB.sent, date: at(5, 11, 40),
@@ -431,6 +433,7 @@ export function createDemoEmails(): Email[] {
       subject: 'Re: Prototype v2: hero options',
       text: 'Hi Sarah,\n\nOption B. The symmetrical one is calmer but it reads like every other developer-tool site this year. Go with the asymmetric grid, and let\'s see v3 with the real copy from Rachel.\n\nInvoice whenever you are ready; the pre-payment for next month can wait until the launch is out.\n\nThanks,\nNora',
       keywords: ['$seen', '$label:work'],
+      headers: { 'Disposition-Notification-To': me.email },
     }),
 
     // ══ Drafts ═════════════════════════════════════════════════
@@ -459,6 +462,25 @@ export function createDemoEmails(): Email[] {
     }),
 
     // ══ Archive ════════════════════════════════════════════════
+    // The read receipts for two of the sent mails above.
+    mail({
+      id: 'demo-email-receipt-board', mailbox: MB.archive, date: at(2, 19, 5),
+      from: addr(JAMES), to: [me],
+      subject: 'Read: Board update',
+      text: 'Your message was displayed on the recipient\'s screen. This does not guarantee that it was read or understood.',
+      keywords: ['$seen'],
+      headers: { 'Content-Type': 'multipart/report; report-type=disposition-notification; boundary="mdn"' },
+      inReplyTo: [mid('demo-email-sent-board')],
+    }),
+    mail({
+      id: 'demo-email-receipt-kenji', mailbox: MB.archive, date: at(1, 9, 12),
+      from: addr(KENJI), to: [me],
+      subject: 'Read: Re: Speaker logistics: your slot, the AV check and the dinner',
+      text: 'Your message was displayed on the recipient\'s screen. This does not guarantee that it was read or understood.',
+      keywords: ['$seen'],
+      headers: { 'Content-Type': 'multipart/report; report-type=disposition-notification; boundary="mdn"' },
+      inReplyTo: [mid('demo-email-sent-kenji')],
+    }),
     mail({
       id: 'demo-email-archive-pto', mailbox: MB.archive, date: at(14, 9, 20),
       from: addr(MARIA), to: [{ name: 'All staff', email: `all@${WORK_DOMAIN}` }],

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, it, expect } from 'vitest';
 import { SettingItem, ToggleSwitch, RadioGroup, Select, SectionNav, SettingsSection } from '../settings-section';
 
@@ -135,5 +135,36 @@ describe('SectionNav', () => {
     );
     const nav = screen.getByTestId('settings-section-nav');
     expect(Array.from(nav.querySelectorAll('button')).map((b) => b.textContent)).toEqual(['Message list', 'Loading & search']);
+  });
+
+  it('marks the section being read, and the one just clicked until the reader scrolls', async () => {
+    const tops: Record<string, number> = { one: 60, two: 400, three: 800 };
+    const { container } = render(
+      <div data-testid="pane" style={{ overflowY: 'auto' }}>
+        <SectionNav />
+        {Object.keys(tops).map((id) => <SettingsSection key={id} id={id} title={id}><span /></SettingsSection>)}
+      </div>
+    );
+    const pane = screen.getByTestId('pane');
+    Object.defineProperties(pane, { scrollHeight: { value: 2000 }, clientHeight: { value: 500 } });
+    for (const el of container.querySelectorAll<HTMLElement>('[data-settings-section]')) {
+      el.getBoundingClientRect = () => ({ top: tops[el.dataset.settingsSection!] - pane.scrollTop }) as DOMRect;
+    }
+    const current = () => container.querySelector('[aria-current="location"]')?.textContent;
+    expect(current()).toBe('one');
+
+    pane.scrollTop = 390;
+    fireEvent.scroll(pane);
+    await waitFor(() => expect(current()).toBe('two'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'three' }));
+    expect(current()).toBe('three');
+    fireEvent.scroll(pane);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(current()).toBe('three');
+
+    fireEvent.wheel(pane);
+    fireEvent.scroll(pane);
+    await waitFor(() => expect(current()).toBe('two'));
   });
 });

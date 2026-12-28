@@ -693,6 +693,12 @@
     "keyboard_shortcuts": "Phím tắt",
     "email_source": "Nguồn email",
     "draft_banner": "Thư này là một bản nháp",
+    "sent_receipt": {
+      "read_on": "Đã đọc lúc {date}",
+      "read_by_on": "{name} đã đọc lúc {date}",
+      "none": "Chưa nhận được xác nhận",
+      "none_others": "Chưa có xác nhận từ những người nhận khác"
+    },
     "own_response": {
       "replied_on": "Bạn đã trả lời thư này vào {date}.",
       "replied": "Bạn đã trả lời thư này.",
@@ -2505,6 +2511,7 @@
         "tag": "Gắn nhãn",
         "spam": "Báo cáo thư rác",
         "not_spam": "Không phải thư rác",
+        "pin": "Ghim",
         "order_label": "Thứ tự",
         "order_description": "Kéo một nút hoặc dùng các mũi tên để di chuyển nút.",
         "order_plugin_limit": "Mỗi thư hiện {count} nút đầu tiên của plugin; các nút còn lại nằm trong menu của thư.",

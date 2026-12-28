@@ -693,6 +693,12 @@
     "keyboard_shortcuts": "Skróty klawiszowe",
     "email_source": "Źródło wiadomości",
     "draft_banner": "Ta wiadomość jest szkicem",
+    "sent_receipt": {
+      "read_on": "Przeczytano {date}",
+      "read_by_on": "Przeczytane przez {name} {date}",
+      "none": "Nie otrzymano potwierdzenia",
+      "none_others": "Brak potwierdzenia od pozostałych odbiorców"
+    },
     "own_response": {
       "replied_on": "Odpowiedziano na tę wiadomość {date}.",
       "replied": "Odpowiedziano na tę wiadomość.",
@@ -2500,6 +2506,7 @@
         "tag": "Etykieta",
         "spam": "Oznacz jako spam",
         "not_spam": "Nie spam",
+        "pin": "Przypnij",
         "order_label": "Kolejność",
         "order_description": "Przeciągnij przycisk lub przesuń go strzałkami.",
         "order_plugin_limit": "Wiadomość pokazuje pierwsze {count} przyciski wtyczek, pozostałe są w jej menu.",

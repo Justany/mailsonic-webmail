@@ -178,7 +178,7 @@ export const CROSS_ACCOUNT_VIEW_KEYS = new Set<string>([
   'enableCrossAllView',
 ]);
 
-export type HoverAction = 'delete' | 'star' | 'markRead' | 'archive' | 'tag' | 'spam';
+export type HoverAction = 'delete' | 'star' | 'markRead' | 'archive' | 'tag' | 'spam' | 'pin';
 /**
  * One place on a message row's hover bar (#2136): an app action, the team
  * mailbox buttons as one block ('team'), or a plugin's button
@@ -197,6 +197,7 @@ export const ALL_HOVER_ACTIONS: { id: HoverAction; labelKey: string }[] = [
   { id: 'archive', labelKey: 'archive' },
   { id: 'tag', labelKey: 'tag' },
   { id: 'spam', labelKey: 'spam' },
+  { id: 'pin', labelKey: 'pin' },
 ];
 
 /** A button on an attachment tile above an open message. */
@@ -754,7 +755,7 @@ export const DEFAULT_SETTINGS = {
   showVerificationCodes: true,
   showAttachmentChips: true,
   showTagChips: true,
-  groupListByDate: false,
+  groupListByDate: true,
   mailLayout: 'split' as MailLayout,
   listColumns: false,
   tableColumns: DEFAULT_TABLE_COLUMNS as TableColumn[],
@@ -766,7 +767,7 @@ export const DEFAULT_SETTINGS = {
   mailAttachmentAction: 'preview' as MailAttachmentAction,
   emailAlwaysLightMode: false,
   archiveMode: 'single' as ArchiveMode,
-  hoverActions: ['delete', 'star', 'markRead', 'archive'] as HoverEntry[],
+  hoverActions: ['pin', 'star', 'markRead', 'archive', 'delete'] as HoverEntry[],
   hoverActionsMode: 'inline' as HoverActionsMode,
   hoverActionsCorner: 'top-right' as HoverActionsCorner,
   swipeRightAction: 'archive' as SwipeAction,

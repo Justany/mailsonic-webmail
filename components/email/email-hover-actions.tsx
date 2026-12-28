@@ -6,7 +6,7 @@ import { useSettingsStore } from "@/stores/settings-store";
 import type { HoverAction, HoverEntry } from "@/stores/settings-state";
 import { cn } from "@/lib/cn";
 import { flagColorOf, flagStarClass, type FlagColor } from "@/lib/flag-colors";
-import { Trash2, Star, Mail, MailOpen, Archive, Inbox, Tag, ShieldAlert, ShieldCheck } from "@/components/icons";
+import { Trash2, Star, Mail, MailOpen, Archive, Inbox, Pin, Tag, ShieldAlert, ShieldCheck } from "@/components/icons";
 import { useEmailStore } from "@/stores/email-store";
 import { mailboxesInView } from "@/stores/email/routing";
 import { archiveInboxTarget } from "@/lib/archive-inbox";
@@ -41,6 +41,9 @@ interface EmailHoverActionsProps {
   tagIds?: string[];
   backgroundClassName?: string;
   onToggleStar?: () => void;
+  /** Whether the row is pinned; a conversation's any message is. Defaults to the email's own pin. */
+  pinned?: boolean;
+  onTogglePinned?: () => void;
   onMarkAsRead?: (read: boolean) => void;
   onDelete?: () => void;
   onArchive?: () => void;
@@ -98,6 +101,11 @@ const ACTION_CONFIG: Record<HoverAction, {
     titleKey: "spam",
     className: "hover:text-foreground",
   },
+  pin: {
+    icon: Pin,
+    titleKey: "pin",
+    className: "hover:text-foreground",
+  },
 };
 
 /** The icon an action shows on the row, for the settings that order them. */
@@ -106,7 +114,9 @@ export function hoverActionIcon(action: HoverAction): typeof Trash2 {
 }
 
 /** The quick actions as shipped, before the user reorders them. */
-const DEFAULT_HOVER_ACTIONS: readonly HoverAction[] = ['delete', 'star', 'markRead', 'archive'];
+const DEFAULT_HOVER_ACTIONS: readonly HoverAction[] = ['pin', 'star', 'markRead', 'archive', 'delete'];
+/** The default before the pin button; a stored copy of it is still an untouched default. */
+const FORMER_DEFAULT_HOVER_ACTIONS: readonly HoverAction[] = ['delete', 'star', 'markRead', 'archive'];
 /** Gmail's row actions, in Gmail's order. */
 const MOUNTAIN_VIEW_HOVER_ACTIONS: readonly HoverAction[] = ['archive', 'delete', 'markRead'];
 
@@ -118,8 +128,8 @@ const MOUNTAIN_VIEW_HOVER_ACTIONS: readonly HoverAction[] = ['archive', 'delete'
  */
 export function mountainViewHoverActions(configured: readonly HoverEntry[]): HoverEntry[] {
   const own = configured.filter(isHoverAction);
-  const isDefault = own.length === DEFAULT_HOVER_ACTIONS.length
-    && own.every((action, i) => action === DEFAULT_HOVER_ACTIONS[i]);
+  const isDefault = [DEFAULT_HOVER_ACTIONS, FORMER_DEFAULT_HOVER_ACTIONS]
+    .some((order) => own.length === order.length && own.every((action, i) => action === order[i]));
   const gmail = [...MOUNTAIN_VIEW_HOVER_ACTIONS];
   const entries = isDefault
     ? configured.flatMap((entry) => (isHoverAction(entry) ? gmail.splice(0, 1) : [entry]))
@@ -166,7 +176,7 @@ function reserveRowRoom(actions: HTMLDivElement | null): (() => void) | void {
   const release = () => roomOn?.removeAttribute("data-hover-actions-shown");
   const apply = () => {
     if (header) actions.style.top = `${header.offsetTop + header.offsetHeight}px`;
-    const room = onLine ? placeOnLastLine(actions, row) : row;
+    const room = onLine ? placeOnTextLine(actions, row) : row;
     if (room !== roomOn) release();
     roomOn = room;
     if (!room) return;
@@ -192,7 +202,17 @@ function reserveRowRoom(actions: HTMLDivElement | null): (() => void) | void {
   };
 }
 
-function placeOnLastLine(actions: HTMLElement, area: HTMLElement): HTMLElement | null {
+/** A header that wrapped onto a second line keeps the strip on its first. */
+const MAX_HEADER_STRIP_HEIGHT = 24;
+
+function placeOnTextLine(actions: HTMLElement, area: HTMLElement): HTMLElement | null {
+  // At the top right, over the date.
+  const header = area.querySelector<HTMLElement>("[data-row-header]");
+  if (header && header.offsetHeight > 0) {
+    actions.style.height = `${Math.min(header.offsetHeight, MAX_HEADER_STRIP_HEIGHT)}px`;
+    actions.style.top = `${header.offsetTop}px`;
+    return header;
+  }
   const line = [...area.querySelectorAll<HTMLElement>("[data-row-line]")].filter((el) => el.offsetHeight > 0).pop();
   if (!line) return null;
   const lastChip = line.dataset.rowLine === "chips" ? line.firstElementChild?.lastElementChild : null;
@@ -212,6 +232,8 @@ export function EmailHoverActions({
   tagIds,
   backgroundClassName = "bg-muted",
   onToggleStar,
+  pinned,
+  onTogglePinned,
   onMarkAsRead,
   onDelete,
   onArchive,
@@ -266,6 +288,7 @@ export function EmailHoverActions({
 
   const isUnread = unread ?? !email.keywords?.$seen;
   const isStarred = starred ?? email.keywords?.$flagged;
+  const isPinned = pinned ?? email.keywords?.$pinned === true;
   const currentTagIds = tagIds ?? getEmailTagIds(email.keywords);
   const hoverBackgroundClassName = backgroundClassName;
 
@@ -285,6 +308,9 @@ export function EmailHoverActions({
         break;
       case "star":
         onToggleStar?.();
+        break;
+      case "pin":
+        onTogglePinned?.();
         break;
       case "markRead":
         onMarkAsRead?.(isUnread);
@@ -312,6 +338,7 @@ export function EmailHoverActions({
     const config = ACTION_CONFIG[actionId];
     if (!config) return null;
     if (actionId === "spam" && !spamApplicable) return null;
+    if (actionId === "pin" && !onTogglePinned) return null;
     const Icon = config.icon;
 
     // In a junk context the spam action becomes "not spam".
@@ -326,6 +353,7 @@ export function EmailHoverActions({
     const title = isNotSpam ? t("not_spam")
       : actionId === "markRead" ? t(isUnread ? "mark_read" : "mark_unread")
       : actionId === "star" ? t(isStarred ? "unstar" : "star")
+      : actionId === "pin" ? t(isPinned ? "unpin" : "pin")
       : actionId === "spam" ? t("mark_as_spam")
       : actionId === "archive" && archiveMovesToInbox ? tP3("move_to_inbox")
       : t(config.titleKey);
@@ -354,6 +382,7 @@ export function EmailHoverActions({
         <DisplayIcon
           className={cn(
             mountainView ? "w-5 h-5" : "w-4 h-4",
+            actionId === "pin" && isPinned && "fill-current text-primary",
             actionId === "star" && isStarred && flagStarClass(flagColor ?? flagColorOf(email.keywords)),
           )}
         />

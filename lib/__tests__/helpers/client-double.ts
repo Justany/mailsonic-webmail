@@ -239,6 +239,7 @@ const ASYNC_DEFAULTS: { [K in AsyncKey]: (() => Awaited<ReturnType<IJMAPClient[K
   queryArchivedItemIds: undefined,
   queryCalendarEvents: undefined,
   queryEmailFields: undefined,
+  queryReadReceipts: undefined,
   queryResponsesTo: undefined,
   queryTeamNotes: undefined,
   reconnect: undefined,

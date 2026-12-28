@@ -28,7 +28,7 @@ const MAX_HOVER_ENTRIES = 100;
  * the type and a test check the copy.
  */
 const APP_ACTIONS: ReadonlySet<string> = new Set(Object.keys({
-  delete: true, star: true, markRead: true, archive: true, tag: true, spam: true,
+  delete: true, star: true, markRead: true, archive: true, tag: true, spam: true, pin: true,
 } satisfies Record<HoverAction, true>));
 
 export function isHoverAction(entry: unknown): entry is HoverAction {

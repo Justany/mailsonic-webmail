@@ -693,6 +693,12 @@
     "keyboard_shortcuts": "キーボードショートカット",
     "email_source": "メールソース",
     "draft_banner": "このメッセージは下書きです",
+    "sent_receipt": {
+      "read_on": "{date} に既読",
+      "read_by_on": "{name} が {date} に既読",
+      "none": "開封確認は届いていません",
+      "none_others": "他の受信者からの開封確認は届いていません"
+    },
     "own_response": {
       "replied_on": "{date} にこのメッセージに返信しました。",
       "replied": "このメッセージに返信しました。",
@@ -2500,6 +2506,7 @@
         "tag": "ラベル",
         "spam": "スパムとしてマーク",
         "not_spam": "迷惑メールではない",
+        "pin": "ピン留め",
         "order_label": "順序",
         "order_description": "ボタンをドラッグするか、矢印で移動します。",
         "order_plugin_limit": "メールにはプラグインのボタンが先頭から{count}個表示され、残りはメニューにあります。",

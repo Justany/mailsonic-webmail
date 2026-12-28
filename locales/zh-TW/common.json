@@ -693,6 +693,12 @@
     "keyboard_shortcuts": "鍵盤快速鍵",
     "email_source": "郵件原始碼",
     "draft_banner": "這是一封草稿郵件",
+    "sent_receipt": {
+      "read_on": "已於 {date} 閱讀",
+      "read_by_on": "{name} 已於 {date} 閱讀",
+      "none": "未收到確認",
+      "none_others": "其他收件者尚無確認"
+    },
     "own_response": {
       "replied_on": "您已於 {date} 回覆此郵件。",
       "replied": "您已回覆此郵件。",
@@ -2502,6 +2508,7 @@
         "tag": "標籤",
         "spam": "標示為垃圾郵件",
         "not_spam": "非垃圾郵件",
+        "pin": "固定",
         "order_label": "順序",
         "order_description": "拖曳按鈕或使用箭頭來移動它。",
         "order_plugin_limit": "郵件只會顯示外掛程式的前 {count} 個按鈕，其餘按鈕在其選單中。",

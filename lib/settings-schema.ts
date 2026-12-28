@@ -101,7 +101,7 @@ export const PAGE_GATES: Readonly<Partial<Record<SettingsSearchTab, keyof Featur
 
 /** ALL_HOVER_ACTIONS in stores/settings-state.ts, with their labelKey. */
 export const HOVER_ACTION_IDS = [
-  ['delete', 'delete'], ['star', 'star'], ['markRead', 'mark_read'], ['archive', 'archive'], ['tag', 'tag'], ['spam', 'spam'],
+  ['delete', 'delete'], ['star', 'star'], ['markRead', 'mark_read'], ['archive', 'archive'], ['tag', 'tag'], ['spam', 'spam'], ['pin', 'pin'],
 ] as const;
 /** ALL_ATTACHMENT_ACTIONS in stores/settings-state.ts, with their labelKey. */
 export const ATTACHMENT_ACTION_IDS = [

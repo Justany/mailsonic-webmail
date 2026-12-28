@@ -209,8 +209,7 @@ test("the login page hydrates what the server sent", async ({ browser }) => {
 });
 
 // The frame the sign-in page and its skeleton share (app/login.css) draws one
-// shadow: around the card, or around card and footer on a picture. The panel at
-// the side has none, in the dark theme as in the light one.
+// shadow, around the shell where it is a window on a picture. The panel at the side has none, in the dark theme as in the light one.
 test("the sign-in card has one shadow, and none in the panel at the side", async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
@@ -224,14 +223,14 @@ test("the sign-in card has one shadow, and none in the panel at the side", async
       else root.removeAttribute(name);
     }
     const has = (selector: string) => getComputedStyle(document.querySelector(selector)!).boxShadow !== "none";
-    return { card: has(".login-card"), panel: has(".login-panel") };
+    return { shell: has(".login-shell"), panel: has(".login-panel"), card: has(".login-card") };
   }, { dark, attrs });
   for (const dark of [false, true]) {
     const theme = dark ? "dark" : "light";
-    expect(await shadows(dark, {}), `${theme}, plain`).toEqual({ card: true, panel: false });
-    expect(await shadows(dark, { "data-login-bg": "image" }), `${theme}, picture`).toEqual({ card: false, panel: true });
-    expect(await shadows(dark, { "data-login-layout": "split" }), `${theme}, at the side`).toEqual({ card: false, panel: false });
-    expect(await shadows(dark, { "data-login-layout": "split", "data-login-bg": "image" }), `${theme}, at the side of a picture`).toEqual({ card: false, panel: false });
+    expect(await shadows(dark, {}), `${theme}, plain`).toEqual({ shell: false, panel: false, card: false });
+    expect(await shadows(dark, { "data-login-bg": "image" }), `${theme}, picture`).toEqual({ shell: true, panel: false, card: false });
+    expect(await shadows(dark, { "data-login-layout": "split" }), `${theme}, at the side`).toEqual({ shell: false, panel: false, card: false });
+    expect(await shadows(dark, { "data-login-layout": "split", "data-login-bg": "image" }), `${theme}, at the side of a picture`).toEqual({ shell: false, panel: false, card: false });
   }
   await context.close();
 });

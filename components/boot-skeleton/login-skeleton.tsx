@@ -1,5 +1,5 @@
 /**
- * The sign-in page as it loads: the card with logo, heading, the user name
+ * The sign-in page as it loads: the panel with logo, heading, the user name
  * and password fields, the 2FA link and the button
  * (app/(main)/[locale]/login/page.tsx, the default form). Class lists mirror
  * the page's, so the form takes the card's place without a jump.
@@ -14,7 +14,9 @@
  * Signed-in pages draw it too, for a visitor with nothing stored that could
  * sign them back in (AppShellSkeleton, data-boot-auth="out").
  */
+import type { ReactNode } from "react";
 import { cn } from "@/lib/cn";
+import { LoginBrandPanel } from "@/components/auth/login-brand-panel";
 import { LoginFrame } from "@/components/auth/login-frame";
 import { Bar, Block, SkeletonRegion } from "./kit";
 
@@ -44,9 +46,22 @@ function Field({ label }: { label: string }) {
   );
 }
 
+/** The brand panel before its words are there, on its dark ground in both themes. */
+function BrandPlaceholder() {
+  return (
+    <LoginBrandPanel
+      headline={<TextLine className="w-56 max-w-full mx-auto" w="100%" />}
+      headlineEnd={<TextLine className="w-44 max-w-full mx-auto" w="100%" />}
+      text={<TextLine className="w-52 max-w-full mx-auto" w="100%" />}
+    />
+  );
+}
+
 export interface LoginSkeletonProps {
   /** common.loading */
   label?: string;
+  /** The brand panel with its words, from a caller that has the catalog; bars otherwise. */
+  brand?: ReactNode;
   /**
    * Draw the accessibility button the login page has in its corner. The
    * login page itself renders the real one (AccessibilityQuickPanelHost);
@@ -55,10 +70,12 @@ export interface LoginSkeletonProps {
   accessibilityButton?: boolean;
 }
 
-export function LoginSkeleton({ label, accessibilityButton = false }: LoginSkeletonProps) {
+export function LoginSkeleton({ label, brand, accessibilityButton = false }: LoginSkeletonProps) {
   return (
     <SkeletonRegion surface="login" label={label}>
       <LoginFrame
+        brand={brand ?? <BrandPlaceholder />}
+        mark={<Block className="w-28 h-9 rounded-md" />}
         before={
           <>
             {/* The corner: the language picker (its name from sm up) and the theme menu button. */}
@@ -95,15 +112,12 @@ export function LoginSkeleton({ label, accessibilityButton = false }: LoginSkele
           </span>
         }
       >
-        <div className="px-8 pt-10 pb-6 text-center">
-          <div aria-hidden="true" className="inline-flex items-center justify-center mb-5 w-16 h-16">
-            <Block className="w-16 h-16 rounded-lg" />
-          </div>
-          <TextLine className="text-2xl font-semibold tracking-tight" w="9rem" bar={cn("h-6", CENTERED)} />
+        <div className="pb-6 text-center">
+          <TextLine className="text-2xl font-semibold tracking-tight" w="17rem" bar={cn("h-6", CENTERED)} />
           <TextLine className="text-sm mt-1.5" w="11rem" bar={CENTERED} />
         </div>
 
-        <div className="px-8 pb-8">
+        <div>
           <div className="space-y-5">
             <div className="space-y-4">
               <Field label="3rem" />

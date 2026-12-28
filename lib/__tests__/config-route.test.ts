@@ -94,7 +94,7 @@ describe('config API route', () => {
   it('should return defaults when no env vars are set', async () => {
     const config = await getConfig();
 
-    expect(config.appName).toBe('Webmail');
+    expect(config.appName).toBe('MailSonic');
     expect(config.jmapServerUrl).toBe('');
     expect(config.oauthEnabled).toBe(false);
     expect(config.oauthClientId).toBe('');

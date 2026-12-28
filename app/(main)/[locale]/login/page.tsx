@@ -3,22 +3,21 @@
 import { Suspense } from "react";
 import { useTranslations } from "next-intl";
 import { LoginSkeleton } from "@/components/boot-skeleton/login-skeleton";
+import { LoginBrand } from "@/components/auth/login-brand";
 import { LoginFrame } from "@/components/auth/login-frame";
 import { AlertCircle, Loader2, LogIn } from "@/components/icons";
-import { cn } from "@/lib/cn";
 import { Button } from "@/components/ui/button";
 import { WebAppCodeEntry } from "@/components/auth/web-app-code-entry";
 import { parkSignInTarget } from "@/lib/auth/parked-sign-in";
 import { useAuthStore } from "@/stores/auth-store";
 import { clearWebAppSignIn } from "@/lib/auth/web-app-handoff-client";
-import { withBasePath } from "@/lib/browser-navigation";
 import { MobileHandoffConsent } from "@/components/auth/mobile-handoff-consent";
 import { desktopHandoffPort, desktopHandoffDeclineUrl } from "@/lib/auth/mobile-handoff";
 import { IS_DESKTOP_BUILD } from "@/lib/desktop/flag";
 import { askAndChangeConnection } from "@/lib/desktop/change-connection";
 import { useLoginPage } from "./_page/use-login-page";
 import { createLoginActions } from "./_page/login-actions";
-import { LoginCornerControls, LoginFooter, loginHasFooter } from "./_page/login-chrome";
+import { LoginCornerControls, LoginFooter, LoginMark, loginHasFooter } from "./_page/login-chrome";
 import { DesktopHandoffBanner } from "./_page/login-options";
 import { DemoLoginPage } from "./_page/demo-login";
 import { LoginNotices } from "./_page/login-notices";
@@ -28,14 +27,14 @@ import { LoginPasswordForm } from "./_page/login-password-form";
 
 function LoginPageContent() {
   const page = useLoginPage();
-  const { allowCustomJmapEndpoint, appName, autoSsoTriggered, configError, configLoading, customServerMode, demoMode, desktopTarget, devMode, hasLogoSize, hydrating, isAddAccountMode, isDesktopHandoff, isLoading, loginLogoDarkUrl, loginLogoLightUrl, loginLogoStyle, loginShowHeading, loginShowSubtitle, mobileState, oauthOnly, orgLinkOffered, passwordFallbackMode, pendingHandoff, resolvedTheme, router, serverUrl, setHandoffError, setPendingHandoff, setWebAppPending, t, tCommonP3, tP3, webAppPending } = page;
+  const { allowCustomJmapEndpoint, appName, autoSsoTriggered, configError, configLoading, customServerMode, demoMode, desktopTarget, devMode, hydrating, isAddAccountMode, isDesktopHandoff, isLoading, loginShowHeading, loginShowSubtitle, mobileState, oauthOnly, orgLinkOffered, passwordFallbackMode, pendingHandoff, router, serverUrl, setHandoffError, setPendingHandoff, setWebAppPending, t, tCommonP3, tP3, webAppPending } = page;
   if (configLoading || hydrating) {
-    return <LoginSkeleton label={t("loading")} />;
+    return <LoginSkeleton label={t("loading")} brand={<LoginBrand />} />;
   }
 
   if (configError) {
     return (
-      <LoginFrame cardClassName="p-8 text-center">
+      <LoginFrame brand={<LoginBrand />} cardClassName="p-8 text-center">
         <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-red-500/10 mb-5">
           <AlertCircle className="w-8 h-8 text-red-500" />
         </div>
@@ -49,7 +48,7 @@ function LoginPageContent() {
 
   if (!serverUrl && !demoMode && !allowCustomJmapEndpoint) {
     return (
-      <LoginFrame cardClassName="p-8 text-center">
+      <LoginFrame brand={<LoginBrand />} cardClassName="p-8 text-center">
         <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-red-500/10 mb-5">
           <AlertCircle className="w-8 h-8 text-red-500" />
         </div>
@@ -69,7 +68,7 @@ function LoginPageContent() {
   if (webAppPending) {
     const waiting = webAppPending;
     return (
-      <LoginFrame before={<LoginCornerControls page={page} />} footer={<LoginFooter page={page} />} footerNarrowOnly={!loginHasFooter(page)}>
+      <LoginFrame brand={<LoginBrand />} mark={<LoginMark page={page} />} before={<LoginCornerControls page={page} />} footer={<LoginFooter page={page} />} footerNarrowOnly={!loginHasFooter(page)}>
         <WebAppCodeEntry
           onSubmit={async (code) => {
             if (waiting.accountId) parkSignInTarget(waiting.accountId);
@@ -97,7 +96,8 @@ function LoginPageContent() {
   }
 
   return (
-    <LoginFrame
+    <LoginFrame brand={<LoginBrand />}
+      mark={<LoginMark page={page} />}
       before={
         <>
           <MobileHandoffConsent
@@ -123,19 +123,11 @@ function LoginPageContent() {
       footer={<LoginFooter page={page} />}
       footerNarrowOnly={!loginHasFooter(page)}
     >
-        {/* Header section with logo */}
-        <div className="px-8 pt-10 pb-6 text-center">
-          <div className={cn("inline-flex items-center justify-center mb-5", !hasLogoSize && "w-16 h-16")}>
-            <img
-              src={withBasePath(resolvedTheme === 'dark' ? loginLogoDarkUrl : loginLogoLightUrl)}
-              alt={appName}
-              className={cn("object-contain", !hasLogoSize && "max-w-16 max-h-16")}
-              style={loginLogoStyle}
-            />
-          </div>
+        {/* Header section */}
+        <div className="pb-6 text-center">
           {(loginShowHeading || isAddAccountMode) && (
-            <h1 className="text-2xl font-semibold text-foreground tracking-tight">
-              {isAddAccountMode ? t("add_account_title") : brandedAppName || t("sign_in")}
+            <h1 className="text-2xl font-semibold text-foreground tracking-tight text-balance">
+              {isAddAccountMode ? t("add_account_title") : brandedAppName ? t("welcome_back", { app: brandedAppName }) : t("sign_in")}
             </h1>
           )}
           {/* Under a heading that already says "Sign in" or "Add account" the
@@ -148,7 +140,7 @@ function LoginPageContent() {
         </div>
 
         {/* Form section */}
-        <div className="px-8 pb-8">
+        <div>
           <LoginNotices page={page} />
 
           <DesktopHandoffBanner page={page} />
@@ -160,7 +152,7 @@ function LoginPageContent() {
             <div className="space-y-4">
               <Button
                 type="button"
-                className="w-full"
+                className="login-cta w-full"
                 onClick={handleDevLogin}
                 disabled={isLoading}
               >
@@ -230,7 +222,7 @@ function LoginPageContent() {
 export default function LoginPage() {
   const t = useTranslations("login");
   return (
-    <Suspense fallback={<LoginSkeleton label={t("loading")} />}>
+    <Suspense fallback={<LoginSkeleton label={t("loading")} brand={<LoginBrand />} />}>
       <LoginPageContent />
     </Suspense>
   );

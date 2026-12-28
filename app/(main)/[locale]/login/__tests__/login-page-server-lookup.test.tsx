@@ -288,9 +288,9 @@ describe('the page around the form', () => {
     expect(await screen.findByRole('heading', { level: 1 }, { timeout: 10000 })).toHaveTextContent('sign_in');
   });
 
-  it('the heading is the app\'s name when the admin gave one', async () => {
+  it('the heading welcomes back to the app by the name the admin gave', async () => {
     configOverrides.value = { appName: 'Example Mail' };
     render(<LoginPage />);
-    expect(await screen.findByRole('heading', { level: 1 }, { timeout: 10000 })).toHaveTextContent('Example Mail');
+    expect(await screen.findByRole('heading', { level: 1 }, { timeout: 10000 })).toHaveTextContent('welcome_back');
   });
 });

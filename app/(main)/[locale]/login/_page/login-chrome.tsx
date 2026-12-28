@@ -3,6 +3,7 @@
 import { Accessibility, Sun, Moon, Monitor } from "@/components/icons";
 import { LoginLanguagePicker } from "@/components/auth/login-language-picker";
 import { cn } from "@/lib/cn";
+import { withBasePath } from "@/lib/browser-navigation";
 import { ContextMenu, ContextMenuCheckItem } from "@/components/ui/context-menu";
 import { openAccessibilityPanel } from "@/components/accessibility/accessibility-quick-panel";
 import { HelpLinks } from "@/components/layout/help-links";
@@ -14,6 +15,19 @@ const THEME_OPTIONS = [
   { value: "dark" as const, icon: Moon, label: "dark" },
   { value: "system" as const, icon: Monitor, label: "system" },
 ];
+
+/** The logo at the panel's top start corner, at the operator's size where one is set. */
+export function LoginMark({ page }: { page: LoginPage }) {
+  const { appName, hasLogoSize, loginLogoDarkUrl, loginLogoLightUrl, loginLogoStyle, resolvedTheme } = page;
+  return (
+    <img
+      src={withBasePath(resolvedTheme === "dark" ? loginLogoDarkUrl : loginLogoLightUrl)}
+      alt={appName}
+      className={cn("object-contain", !hasLogoSize && "max-h-9 max-w-full")}
+      style={loginLogoStyle}
+    />
+  );
+}
 
 /** The corner: the language, and the theme menu, hidden while the theme policy locks the mode (#1280). */
 export function LoginCornerControls({ page }: { page: LoginPage }) {

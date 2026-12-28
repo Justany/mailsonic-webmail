@@ -4,6 +4,10 @@ import { cn } from "@/lib/cn";
 export interface LoginFrameProps {
   /** The card's contents. */
   children: ReactNode;
+  /** The panel beside the form: LoginBrand, or its placeholder. */
+  brand: ReactNode;
+  /** The logo at the panel's top start corner. */
+  mark?: ReactNode;
   /** Above the card: the theme menu in the corner, dialogs. */
   before?: ReactNode;
   /** Under the card: company name and links. */
@@ -16,20 +20,25 @@ export interface LoginFrameProps {
 }
 
 /**
- * The login page's frame: the backdrop, the card and the footer under it.
+ * The login page's frame: the backdrop, and on it a dark shell holding the
+ * brand panel and the form's panel (logo and corner controls, card, footer).
  * Layout and background follow the admin's settings through app/login.css,
  * so the page and its loading skeleton (components/boot-skeleton/
  * login-skeleton.tsx) share this and come out the same on the first paint.
  */
-export function LoginFrame({ children, before, footer, footerNarrowOnly, size = "default", cardClassName }: LoginFrameProps) {
+export function LoginFrame({ children, brand, mark, before, footer, footerNarrowOnly, size = "default", cardClassName }: LoginFrameProps) {
   return (
     <div className="login-frame">
       <div aria-hidden="true" className="login-backdrop" />
-      {before}
       <div className="login-stage">
-        <div className="login-panel" data-size={size === "wide" ? "wide" : undefined}>
-          <div className={cn("login-card", cardClassName)}>{children}</div>
-          {footer ? <div className="login-footer" data-narrow-only={footerNarrowOnly ? "" : undefined}>{footer}</div> : null}
+        <div className="login-shell">
+          {brand}
+          <div className="login-panel" data-size={size === "wide" ? "wide" : undefined}>
+            {before}
+            <div className="login-mark">{mark}</div>
+            <div className={cn("login-card", cardClassName)}>{children}</div>
+            {footer ? <div className="login-footer" data-narrow-only={footerNarrowOnly ? "" : undefined}>{footer}</div> : null}
+          </div>
         </div>
       </div>
     </div>

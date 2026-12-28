@@ -2,10 +2,12 @@
  * The login page's frame (components/auth/login-frame.tsx), shared by the
  * page and its loading skeleton.
  *
- * Without an admin background the page sits on the app's sidebar colour with
- * a faint wash of the brand colour, and the form in a card drawn like the
- * app's dialogs. The admin's choices arrive from the root layout before the
- * first paint (lib/login-backdrop.ts):
+ * A dark shell fills the window and holds two separate panels: the brand's,
+ * and the form's with the logo and controls above and the footer below. On an
+ * admin's picture the shell is a window in the middle, so the picture shows.
+ * Under 768px they stack: the form first, the brand's card under it.
+ * The admin's choices arrive from the root layout before the first paint
+ * (lib/login-backdrop.ts):
  *   html[data-login-bg="image"]     --login-bg-image, --login-bg-dim, --login-bg-blur
  *   html[data-login-layout="split"] the form in a panel at the side from 1024px up
  *
@@ -19,13 +21,18 @@
   flex-direction: column;
   min-height: 100vh;
   min-height: 100dvh;
-  /* The card's shadow. A variable, so the rules that take the shadow away
+  --login-ground: #cdc8be;
+  --login-shell: #0b0a0a;
+  --login-brand: #1b1816;
+  /* The shell's shadow. A variable, so the rules that take the shadow away
      don't have to outweigh the dark theme's selector. */
-  --login-shadow: 0 10px 30px -12px rgb(15 23 42 / 0.18), 0 2px 6px -2px rgb(15 23 42 / 0.08);
+  --login-shadow: 0 30px 60px -30px rgb(48 36 24 / 0.55);
 }
 
 :root.dark .login-frame {
-  --login-shadow: 0 10px 30px -12px rgb(0 0 0 / 0.6);
+  --login-ground: #24211e;
+  --login-shell: #070606;
+  --login-shadow: 0 30px 60px -30px rgb(0 0 0 / 0.8);
 }
 
 .login-backdrop {
@@ -33,12 +40,7 @@
   inset: 0;
   z-index: -1;
   overflow: hidden;
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in oklab, var(--color-primary) 8%, var(--color-sidebar)) 0%,
-      var(--color-sidebar) 65%
-    );
+  background: var(--login-ground);
 }
 
 html[data-login-bg] .login-backdrop {
@@ -99,66 +101,156 @@ html[data-login-bg] .login-backdrop::after {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 4rem 1rem;
+}
+
+.login-shell {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.5rem;
+  background: var(--login-shell);
+}
+
+.login-brand {
+  /* The placeholder bars mix from this; the panel is dark in both themes. */
+  --color-foreground: #fff;
+  /* Under the form on a phone. */
+  order: 1;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 1.75rem 1.5rem;
+  border-radius: 1.125rem;
+  text-align: center;
+  color: #fff;
+  background:
+    radial-gradient(90% 60% at 100% 0%, color-mix(in srgb, var(--color-ring) 62%, transparent), transparent 100%),
+    radial-gradient(70% 45% at 55% 0%, color-mix(in srgb, var(--color-ring) 22%, transparent), transparent 100%),
+    var(--login-brand);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.07);
+}
+
+[dir="rtl"] .login-brand {
+  background:
+    radial-gradient(90% 60% at 0% 0%, color-mix(in srgb, var(--color-ring) 62%, transparent), transparent 100%),
+    radial-gradient(70% 45% at 45% 0%, color-mix(in srgb, var(--color-ring) 22%, transparent), transparent 100%),
+    var(--login-brand);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.07);
+}
+
+.login-brand-tile {
+  display: grid;
+  place-items: center;
+  width: 3.5rem;
+  height: 3.5rem;
+  margin-bottom: 1rem;
+  border-radius: 1rem;
+  background: linear-gradient(160deg, #2b2726, #121010);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16), 0 0 0 1px rgb(255 255 255 / 0.07), 0 18px 30px -14px rgb(0 0 0 / 0.9);
+}
+
+.login-brand-tile > span {
+  width: 2rem;
+  height: 2rem;
+  background: center / contain no-repeat;
+}
+
+.login-brand-headline {
+  font-size: 1.25rem;
+  font-weight: 600;
+  line-height: 1.22;
+  letter-spacing: -0.02em;
+}
+
+.login-brand-headline > span {
+  display: block;
+  text-wrap: balance;
+}
+
+.login-brand-headline > span + span {
+  color: #b3aca6;
+}
+
+.login-brand-text {
+  max-width: 19rem;
+  margin-top: 0.625rem;
+  font-size: 0.875rem;
+  line-height: 1.6;
+  color: #a39c96;
+  text-wrap: balance;
+}
+
+:root[data-contrast="more"] .login-brand {
+  background: var(--login-brand);
+  box-shadow: inset 0 0 0 1px #fff;
+}
+
+:root[data-contrast="more"] .login-brand :is(p, span) {
+  color: #fff;
 }
 
 .login-panel {
-  width: 100%;
-  max-width: 400px;
-  margin-inline: auto;
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 1.25rem;
+  border-radius: 1.125rem;
+  background: var(--color-card);
+  color: var(--color-card-foreground);
 }
 
-.login-panel[data-size="wide"] {
-  max-width: 440px;
+/* As tall as the controls in the opposite corner, and clear of them. */
+.login-mark {
+  display: flex;
+  align-items: center;
+  align-self: flex-start;
+  min-height: 2.25rem;
+  max-width: calc(100% - 12rem);
 }
 
 .login-card {
-  overflow: hidden;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg, 0.5rem);
-  background: var(--color-card);
-  color: var(--color-card-foreground);
-  box-shadow: var(--login-shadow);
+  width: 100%;
+  max-width: 21.5rem;
+  margin-block: auto;
+  padding-block: 2rem;
+}
+
+.login-panel[data-size="wide"] .login-card {
+  max-width: 22.5rem;
 }
 
 .login-footer {
-  margin-top: 1.5rem;
+  align-self: stretch;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 0.5rem;
 }
 
-/*
- * On a photo the footer's small text would be hard to read, so it becomes the
- * card's bottom strip: one shadow and one outline around both.
- */
-html[data-login-bg] .login-panel {
-  border-radius: var(--radius-lg, 0.5rem);
-  box-shadow: var(--login-shadow);
-}
-
-html[data-login-bg] .login-card {
-  box-shadow: none;
-}
-
-html[data-login-bg] .login-card:has(+ .login-footer:not(:empty)) {
-  border-end-start-radius: 0;
-  border-end-end-radius: 0;
-}
-
-html[data-login-bg] .login-footer {
-  margin-top: 0;
-  padding: 0.875rem 1.5rem;
-  border: 1px solid var(--color-border);
-  border-top: 0;
-  border-end-start-radius: var(--radius-lg, 0.5rem);
-  border-end-end-radius: var(--radius-lg, 0.5rem);
-  background: var(--color-sidebar);
-}
-
-html[data-login-bg] .login-footer:empty {
+.login-footer:empty {
   display: none;
+}
+
+/* The page's one main button: the brand colour, deepened towards the bottom
+   (lifted towards the top in the dark theme, where its text is dark). */
+.login-cta:not(:disabled) {
+  background-image: linear-gradient(180deg, var(--color-primary), color-mix(in oklab, var(--color-primary) 84%, black));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.22), 0 1px 2px rgb(0 0 0 / 0.2);
+}
+
+:root.dark .login-cta:not(:disabled) {
+  background-image: linear-gradient(180deg, color-mix(in oklab, var(--color-primary) 82%, white), var(--color-primary));
+}
+
+.login-cta:hover:not(:disabled) {
+  filter: brightness(1.06);
 }
 
 /*
@@ -170,13 +262,67 @@ html[data-login-bg] .login-footer:empty {
     display: none;
   }
 
-  html[data-login-bg] .login-card:has(+ .login-footer[data-narrow-only]) {
-    border-end-start-radius: var(--radius-lg, 0.5rem);
-    border-end-end-radius: var(--radius-lg, 0.5rem);
+  .login-shell {
+    flex-direction: row;
+    gap: 0.75rem;
+    padding: 0.75rem;
+  }
+
+  html[data-login-bg] .login-stage {
+    padding: 1.5rem;
+  }
+
+  html[data-login-bg] .login-shell {
+    flex: none;
+    max-width: 32rem;
+    min-height: min(44rem, calc(100dvh - 3rem));
+    border-radius: 1.875rem;
+    box-shadow: var(--login-shadow);
+  }
+
+  .login-panel {
+    padding: 1.5rem;
+  }
+}
+
+@media (min-width: 48rem) {
+  html[data-login-bg] .login-shell {
+    max-width: 68rem;
+  }
+
+  .login-brand {
+    order: 0;
+    flex: 0 0 42%;
+    padding: 3rem clamp(1.25rem, 3vw, 2.5rem) clamp(3rem, 11vh, 7rem);
+  }
+
+  .login-brand-tile {
+    width: 4.75rem;
+    height: 4.75rem;
+    margin-bottom: 2rem;
+    border-radius: 1.25rem;
+  }
+
+  .login-brand-tile > span {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+
+  .login-brand-headline {
+    font-size: clamp(1.375rem, 2.5vw, 2.5rem);
+  }
+
+  .login-brand-text {
+    margin-top: 1rem;
   }
 }
 
 @media (min-width: 64rem) {
+  /* The admin's side panel: the form alone, over the window's full height. */
+  html[data-login-layout="split"] .login-brand {
+    display: none;
+  }
+
   html[data-login-layout="split"] .login-stage {
     flex-direction: row;
     align-items: stretch;
@@ -184,34 +330,47 @@ html[data-login-bg] .login-footer:empty {
     padding: 0;
   }
 
-  html[data-login-layout="split"] .login-panel,
-  html[data-login-layout="split"] .login-panel[data-size="wide"] {
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
+  html[data-login-layout="split"] .login-shell {
+    flex: none;
     width: 30rem;
     max-width: none;
     min-height: 100vh;
     min-height: 100dvh;
-    margin: 0;
-    padding: 3rem 2rem;
-    background: var(--color-background);
-    border-inline-end: 1px solid var(--color-border);
-    border-radius: 0;
-    box-shadow: none;
-  }
-
-  html[data-login-layout="split"] .login-card {
-    border-color: transparent;
-    background: transparent;
-    box-shadow: none;
-  }
-
-  html[data-login-layout="split"] .login-footer {
-    margin-top: 1.5rem;
     padding: 0;
-    border: 0;
     border-radius: 0;
     background: none;
+    box-shadow: none;
   }
+
+  html[data-login-layout="split"] .login-panel {
+    padding: 1.5rem 2rem;
+    border-inline-end: 1px solid var(--color-border);
+    border-radius: 0;
+    background: var(--color-background);
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root:not([data-contrast="normal"]) .login-brand {
+    background: var(--login-brand);
+    box-shadow: inset 0 0 0 1px #fff;
+  }
+
+  :root:not([data-contrast="normal"]) .login-brand :is(p, span) {
+    color: #fff;
+  }
+}
+
+/* Backgrounds are taken away: an outline keeps the shell and the button apart from the page. */
+@media (forced-colors: active) {
+  .login-shell,
+  .login-cta {
+    border: 1px solid;
+  }
+}
+
+/* The desktop app draws window controls in the window's corner; the language
+   and theme menus line up with them, not with the panel. */
+html[data-window-controls] .login-panel {
+  position: static;
 }

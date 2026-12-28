@@ -1,5 +1,6 @@
 "use client";
 
+import { cn } from "@/lib/cn";
 import { AlertCircle, Loader2, LogIn } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { LoginServerField } from "@/components/auth/login-server-field";
@@ -65,7 +66,7 @@ export function LoginPasswordForm({ page, actions }: LoginParts) {
         type="submit"
         data-testid="login-submit"
         variant={browserSignInPrimary ? "outline" : undefined}
-        className="w-full"
+        className={cn("w-full", !browserSignInPrimary && "login-cta")}
         disabled={isLoading || (liteSsoRequired && oauthLoading)}
       >
         {isLoading || (liteSsoRequired && oauthLoading) ? (

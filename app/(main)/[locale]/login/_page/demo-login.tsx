@@ -1,38 +1,30 @@
 "use client";
 
+import { LoginBrand } from "@/components/auth/login-brand";
 import { LoginFrame } from "@/components/auth/login-frame";
 import { AlertCircle, Loader2, Play } from "@/components/icons";
 import { cn } from "@/lib/cn";
 import { Button } from "@/components/ui/button";
-import { withBasePath } from "@/lib/browser-navigation";
-import { LoginCornerControls, LoginFooter, loginHasFooter } from "./login-chrome";
+import { LoginCornerControls, LoginFooter, LoginMark, loginHasFooter } from "./login-chrome";
 import type { LoginParts } from "./login-actions";
 
 /** Demo-only mode: only a large demo login button. */
 export function DemoLoginPage({ page, actions }: LoginParts) {
-  const { appName, demoLoading, error, isLoading, loginLogoDarkUrl, loginLogoLightUrl, resolvedTheme, shakeError, t } = page;
+  const { appName, demoLoading, error, isLoading, shakeError, t } = page;
   const { handleDemoLogin } = actions;
   return (
-    <LoginFrame size="wide" before=<LoginCornerControls page={page} /> footer={<LoginFooter page={page} />} footerNarrowOnly={!loginHasFooter(page)}>
-      {/* Header with logo */}
-      <div className="px-8 pt-12 pb-4 text-center">
-        <div className="inline-flex items-center justify-center w-20 h-20 mb-6">
-          <img
-            src={withBasePath(resolvedTheme === 'dark' ? loginLogoDarkUrl : loginLogoLightUrl)}
-            alt={appName}
-            className="max-w-20 max-h-20 object-contain"
-          />
-        </div>
-        <h1 className="text-3xl font-bold text-foreground tracking-tight">
-          {appName}
+    <LoginFrame brand={<LoginBrand />} size="wide" mark={<LoginMark page={page} />} before=<LoginCornerControls page={page} /> footer={<LoginFooter page={page} />} footerNarrowOnly={!loginHasFooter(page)}>
+      <div className="pb-4 text-center">
+        <h1 className="text-2xl font-semibold text-foreground tracking-tight text-balance">
+          {t("welcome_back", { app: appName })}
         </h1>
-        <p className="text-base text-muted-foreground mt-2 max-w-xs mx-auto leading-relaxed">
+        <p className="text-sm text-muted-foreground mt-2 mx-auto leading-relaxed text-balance">
           {t("demo_tagline")}
         </p>
       </div>
 
       {/* Large demo button */}
-      <div className="px-8 pb-10 pt-4">
+      <div className="pt-4">
         {error && (
           <div role="alert" className={cn(
             "mb-5 p-3 rounded-md border border-destructive/20 bg-destructive/5 flex items-start gap-3",
@@ -49,7 +41,7 @@ export function DemoLoginPage({ page, actions }: LoginParts) {
 
         <Button
           type="button"
-          className="w-full h-12 text-base font-semibold"
+          className="login-cta w-full h-11 font-semibold"
           onClick={handleDemoLogin}
           disabled={demoLoading || isLoading}
         >
